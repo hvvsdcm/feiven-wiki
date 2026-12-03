@@ -13,13 +13,17 @@ function pct(p) {
   const s = v >= 10 ? v.toFixed(1) : v >= 1 ? v.toFixed(2) : v.toPrecision(3);
   return `${parseFloat(s)}%`;
 }
+/** 사냥 곡선 양 끝 확률 { from, to, fromLevel, toLevel } → "0.1%(Lv50) ~ 0.2%(Lv700)" (사이 레벨은 선형 보간) */
+const spanPct = (s) => `${pct(s.from)}(${fmtLevel(s.fromLevel)}) ~ ${pct(s.to)}(${fmtLevel(s.toLevel)})`;
 const oneIn = (p) => (p > 0 ? `약 ${fmt(Math.round(1 / p))}번에 1번` : '—');
 const icon = (name, cls = 'i') => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
-const KIND = { weapon: '무기', helmet: '투구', armor: '갑옷', gloves: '장갑', boots: '신발', accessory: '목걸이', ring: '반지', potion: '회복 물약', mp_potion: '마나 물약', scroll: '두루마리', material: '재료', box: '상자', ticket: '이용권', boost: '부스트', food: '음식' };
+const KIND = { weapon: '무기', helmet: '투구', armor: '갑옷', gloves: '장갑', boots: '신발', accessory: '목걸이', ring: '반지', potion: '회복 물약', mp_potion: '마나 물약', scroll: '두루마리', material: '재료', box: '상자', ticket: '이용권', boost: '부스트', food: '음식', rune: '룬', collectible: '수집품' };
 const EQUIP = ['weapon', 'helmet', 'armor', 'gloves', 'boots', 'accessory', 'ring'];
-const ROLE = { chief: '촌장(전직)', quest: '퀘스트', shop: '상인', smith: '대장장이(강화)', sailor: '뱃사공(이동)', raid: '선술집(레이드·던전·원정)', gem: '젬 상인', storage: '창고', tavern: '의뢰 중개인', cook: '요리사(생활)', smelter: '광부 반장(생활)', fishmonger: '어물전 주인(생활)', farmer: '농장 관리인(생활)', shipwright: '선주(배낚시 배)', flavor: '주민' };
+const ROLE = { chief: '촌장(전직)', quest: '퀘스트', shop: '상인', smith: '대장장이(강화)', sailor: '뱃사공(이동)', raid: '선술집(레이드·던전·원정)', gem: '젬 상인', storage: '창고', tavern: '의뢰 중개인', cook: '요리사(생활)', smelter: '광부 반장(생활)', fishmonger: '어물전 주인(생활)', farmer: '농장 관리인(생활)', shipwright: '선주(배낚시 배)', carpenter: '목수', logger: '나무꾼', woodcutter: '나무꾼(도끼)', flavor: '주민' };
 const MOB_KIND = { field: '일반', elite: '정예', boss: '필드 보스', raid: '레이드 보스', raidAdd: '레이드 소환수', worldBoss: '원정 필드 보스', worldBossAdd: '원정 소환수' };
+/** 몬스터 종류 이름. 탐험 던전 보스는 보스 스크립트가 있어 kind가 boss지만 필드 보스가 아니다 */
+const mobKind = (m) => (m.explore && m.kind === 'boss' ? '던전 보스' : MOB_KIND[m.kind]);
 const PASSIVE = { patkPct: ['물리 공격력', '%'], matkPct: ['마법 공격력', '%'], maxHpPct: ['최대 HP', '%'], maxMpPct: ['최대 MP', '%'], critPct: ['치명타 확률', '%p'], bossPct: ['보스에게 주는 피해', '%'], mobPct: ['일반 몬스터에게 주는 피해', '%'] };
 const DMG = { phys: '물리', magic: '마법' };
 const RARITIES = ['common', 'rare', 'saga', 'epic', 'legendary', 'unique', 'absolute'];
@@ -27,17 +31,31 @@ const RARITIES = ['common', 'rare', 'saga', 'epic', 'legendary', 'unique', 'abso
 let D; // data.json
 const M = {}; // id → 정의
 
+/** build.ts가 shared fmtLevel로 만든 글. 기존 위키의 공백·점 표기도 꺼졌을 때 보존한다. */
+const fmtLevel = (level, prefix = 'Lv') => D.levelBands
+  ? D.levelBands.labels[Math.max(0, Math.min(D.levelBands.labels.length - 1, Math.floor(level)))]
+  : `${prefix}${level}`;
+const levelRange = (from, to, prefix = 'Lv', sep = '~') => D.levelBands
+  ? `${fmtLevel(from)}${sep}${fmtLevel(to)}` : `${prefix}${from}${sep}${to}`;
+const levelValue = (level) => D.levelBands ? fmtLevel(level).slice(3) : level;
+const inputLevel = (value) => {
+  const level = Math.min(D.levelBands?.starts.length ?? D.meta.maxLevel, Math.max(1, Math.floor(Number(value) || 1)));
+  return D.levelBands ? D.levelBands.starts[level - 1] : level;
+};
+
 function rarName(r) { return D.constants.rarityName[r] ?? r; }
+/** 레이드 세트 장비 등급별 확률(등급마다 따로 굴림 — 낮은 등급부터, 등급 색). gearRates가 없는 커밋으로 만든 데이터면 '' */
+function raidRatesHtml(r) {
+  const rates = r.rewards.gearRates;
+  return rates ? D.constants.grades.list.filter((g) => rates[g.id]).map((g) => `<span class="rar-${g.id}" style="white-space:nowrap">${esc(g.name)} ${pct(rates[g.id])}</span>`).join(' · ') : '';
+}
+/** 레이드가 주는 장비 세트(gearPool 첫 부위가 든 세트 — 여러 레이드가 한 세트를 함께 쓴다) */
+const raidGearSet = (r) => D.raidSets.find((s) => s.pieces.includes(r.rewards.gearPool[0]));
 /** 퀘스트 장비 보상 한 줄: "직업 무기(희귀, 내 레벨 티어 · 귀속)" — 티어는 완료할 때 내 레벨로 정해진다 */
 function questGearText(g) { return `${g.part === 'weapon' ? '직업 무기' : esc(KIND[g.part] ?? g.part)}(${esc(rarName(g.rarity))}, 내 레벨 티어 · 귀속)`; }
-/** 반복 보상(웨이브·필드 보스) 경험치 문구: 한 레벨 몫(expTable.reward, v25부터 필요 경험치와 다름)의 비율. 한 레벨 몫은 Lv rewardLevelFrom 위로 그 레벨의 같은 레벨 몬스터 수로 고정된다 */
-function levelShare(ratio) {
-  const L = D.constants.rewardLevelFrom;
-  return `레벨별 반복 보상 기준 경험치(성장 표)의 ${ratio} — Lv${L} 위로는 Lv${L} 기준(같은 레벨 몬스터 수)으로 고정`;
-}
-/** 성장 보너스 한 줄(레이드 클리어·필드 보스 원정): 기본 경험치와 따로 현재 레벨 필요 경험치의 share, 하루 perDay번, 기준 레벨보다 높으면 깎임 */
-function growthLine(g, base, scope) {
-  return `<li><b>성장 보너스</b>: 위 경험치와 따로 <b>현재 레벨 필요 경험치의 ${pct(g.share)}</b>를 더 받습니다(Lv${D.constants.rewardLevelFrom} 위에서도 고정되지 않음). 캐릭터마다 <b>하루 ${g.perDay}번</b>(한국 시간 자정에 다시 채워짐, ${scope}) · ${base}보다 ${D.constants.expPenaltyDiff[0]}레벨 이상 높으면 ${pct(g.minMul)}(더 깎이지 않음) · 경험치 이벤트·사료·월정액 경험치 배율은 붙지 않습니다.</li>`;
+/** 필드 보스 경험치 문구: 레벨별 1회 기본 경험치 표본 × 내 몫(build.ts worldBosses expSamples) */
+function fbossExp(w) {
+  return `레벨별 표 — ${w.expSamples.map((s) => `${fmtLevel(s.level)} ${fmt(s.exp)}`).join(' · ')} × 내 기여 지분(최대 10%)`;
 }
 function itemIcon(it, size = 'sm') {
   const cls = `ico ${size} rb-${it.rarity}`;
@@ -45,15 +63,21 @@ function itemIcon(it, size = 'sm') {
 }
 function itemLink(id, size = 'sm') {
   const it = M.items.get(id);
-  if (!it) return esc(id);
+  if (!it) return esc(D.itemNames?.[id] ?? id);
   return `<span class="name-cell rar-${it.rarity}">${itemIcon(it, size)}<a href="#/items/${esc(id)}">${esc(it.name)}</a></span>`;
+}
+function costText(spec) {
+  return [
+    ...[['berry', '베리'], ['coreGold', '골드']].filter(([id]) => spec?.currencies[id] > 0).map(([id, name]) => `${fmt(spec.currencies[id])} ${name}`),
+    ...(spec?.materials ?? []).filter((m) => m.qty > 0).map((m) => `${itemLink(m.itemId)} ×${fmt(m.qty)}`),
+  ].join(' + ');
 }
 function mobLink(id) {
   const m = M.mobs.get(id);
-  return m ? `<a href="#/mobs/${esc(id)}">${esc(m.name)}</a> <span class="muted small">Lv${m.level}</span>` : esc(id);
+  return m ? `<a href="#/mobs/${esc(id)}">${esc(m.name)}</a> <span class="muted small">${fmtLevel(m.level)}</span>` : esc(id);
 }
 const islandName = (id) => M.islands.get(id)?.name ?? M.raids.get(id)?.name ?? M.wbIsland.get(id)?.name ?? M.dungeons.get(id)?.name ?? (id === D.infinite.id ? D.infinite.name : id === D.dungeons.hidden.id ? D.dungeons.hidden.name : id);
-const islandLink = (id) => (M.islands.has(id) ? `<a href="#/world#isl-${esc(id)}">${esc(islandName(id))}</a>` : M.raids.has(id) || id === D.infinite.id ? `<a href="#/world#raid-${esc(id)}">${esc(islandName(id))}</a>` : M.dungeons.has(id) ? `<a href="#/world#dungeons">${esc(islandName(id))}</a>` : id === D.dungeons.hidden.id ? `<a href="#/world#hidden">${esc(islandName(id))}</a>` : M.wbIsland.has(id) ? `<a href="#/world#wb-${esc(M.wbIsland.get(id).id)}">${esc(islandName(id))}</a>` : esc(id));
+const islandLink = (id) => (D.hills && id === D.hills.id ? `<a href="#/hills#chests">${esc(D.hills.name)}</a>` : M.islands.has(id) ? `<a href="#/world#isl-${esc(id)}">${esc(islandName(id))}</a>` : M.raids.has(id) || id === D.infinite.id ? `<a href="#/world#raid-${esc(id)}">${esc(islandName(id))}</a>` : M.dungeons.has(id) ? `<a href="#/world#dungeons">${esc(islandName(id))}</a>` : id === D.dungeons.hidden.id ? `<a href="#/world#hidden">${esc(islandName(id))}</a>` : M.wbIsland.has(id) ? `<a href="#/world#wb-${esc(M.wbIsland.get(id).id)}">${esc(islandName(id))}</a>` : esc(id));
 /** 모항(노을마을) 젬 NPC 이름: gem = 젬 상인, storage = 창고지기 */
 const npcNameOfRole = (role) => D.npcNames?.[role === 'gem' ? 'vg_gem' : 'vg_storage'] ?? (role === 'gem' ? '젬 상인' : '창고지기');
 const RUBY_NOTE = '루비는 계정에 귀속되는 재화로 상점에서 씁니다. 편지·거래로 다른 계정에 보낼 수 없고, 친구 선물은 충전한 루비로만 보낼 수 있습니다.';
@@ -93,12 +117,11 @@ function avgDamage(atk, coef) {
   for (let i = 0; i <= N; i++) sum += damage(atk, coef, i / N);
   return sum / (N + 1);
 }
-/** 장비 1점 수치(server/systems/items/equip.ts gearStats). enh = 강화 단계, enhanceMax + 1 = 각성(+최대 배율 × 각성 배율) */
-function gearStats(it, enh, rarity = it.rarity) {
-  const per = D.constants.enhanceBonusPer[it.kind] ?? 0;
-  const max = D.constants.enhanceMax;
-  const mul = (it.mul?.[rarity] ?? D.constants.rarityMul[rarity]) * (enh > max ? (1 + per * max) * D.awaken.mul : 1 + per * enh);
-  return { atk: Math.round(it.atk * mul), hp: Math.round(it.hp * mul) };
+/** 장비 1점 수치(shared/sim/gearStats.ts gearStatsOf): ceil(등급 기본값 × 강화 배율 × 초월 배율). enh 0~enhanceMax+1(각성), tr 0~transcend.max */
+function gearStats(it, enh, rarity = it.rarity, tr = 0) {
+  const b = it.bases?.[rarity] ?? { atk: it.atk, hp: it.hp };
+  const mul = (v) => Math.ceil(v * D.constants.enhanceMul[enh] * D.transcend.mul[tr]);
+  return { atk: mul(b.atk), hp: mul(b.hp) };
 }
 /** 레벨·장비·전직으로 능력치(GameServer.recomputeStats와 같은 순서: 직업 기본 + 레벨 성장(HP·공격력·MP) → 장비 합 + 올스탯 → 전직 패시브(1차 + 2차 + 3차 합산) → 직업 계수 classMul(공격력·HP 전체)) */
 function playerStats(cls, level, gear, branch, second = false, third = false) {
@@ -153,7 +176,7 @@ const monthDay = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 // ── 페이지: 홈 ──
 /** 홈 타일: [경로, 게임 메뉴 아이콘(img/menu), 제목, 설명] */
 function homeTiles() {
-  return [
+  const tiles = [
     ['guide', 'quest', '모험 길잡이', '레벨마다 갈 사냥터 · 열리는 콘텐츠 · 다음 목표'],
     ['classes', 'character_select', '직업·전직', `직업 ${D.classes.length - 2}개 · 히든 직업 3개 · 전직 ${D.branches.length}갈래 · 3차 전직`],
     ['skills', 'skills', '스킬 도감', `스킬 ${D.skills.length}개 · 계수 · 재사용 대기`],
@@ -161,19 +184,25 @@ function homeTiles() {
     ['items', 'inventory', '아이템 도감', `아이템 ${D.items.length}개 · 얻는 곳`],
     ['mobs', 'duel', '몬스터 도감', `몬스터 ${D.mobs.length}종 · 드랍표`],
     ['drops', 'cashshop', '드랍률·상점', '등급 · 장비 · 루비 상점 · 치장 뽑기 · 젬 · 출석'],
-    ['world', 'attendance', '지역·레이드', `지역 ${D.islands.length}곳 · 레이드 ${D.raids.length}개 · 던전 · 생활 · 결투장 · 길드전`],
+    ['world', 'attendance', '지역·레이드', `지역 ${D.islands.length}곳 · 레이드 ${D.raids.filter((r) => !r.closed).length}개 · 던전 · 생활 · 결투장 · 길드전`],
     ['growth', 'stats', '성장·강화', '레벨 해금 · 강화 · 초월 · 유물 · 펫 · 항해 등급'],
     ['world#village', 'friends', `${D.village.name} 놀거리`, '밤 폭죽놀이 · 체스 · 오목 · 날씨'],
     ['news', 'patch', '업데이트 소식', `최근 패치노트 ${D.news.length}개`],
     ['feedback', 'feedback', '피드백 게시판', '버그 제보 · 건의 · 위키 오류를 익명으로'],
   ];
+  const extra = [];
+  if (D.lanes) extra.push(['lanes', D.lanes.icon ?? 'quest', '뱃길', `배 직접 몰기 · 부두 ${D.lanes.ports.length}곳 · 떠다니는 것 건지기`]);
+  if (D.hills) extra.push(['hills', D.hills.icon ?? 'quest', D.hills.name, '나무 베기 · 돌·광석 캐기 · 숨은 상자']);
+  if (D.homes) extra.push(['homes', D.homes.icon ?? 'quest', '집 짓기', `집 ${D.homes.stages.at(-1).stage}단계 · 가구 · 마당 농사`]);
+  tiles.splice(tiles.findIndex((t) => t[0] === 'world') + 1, 0, ...extra);
+  return tiles;
 }
 function pageHome() {
   const c = D.constants;
   const tries = ['전직', '치장 뽑기', '강화 성공률', '합성', '크라켄', 'ㅎㄱㅅ'];
   const kv = [
-    ['만렙', `Lv ${D.meta.maxLevel}`], ['1차 전직', `Lv ${c.advanceLevel}`], ['각성', `Lv ${c.awakenLevel}`], ['치명타 배율', `×${c.critMul}`],
-    ['강화 한계', `+${c.enhanceMax}`], ['장비 티어', `T1~T${D.tiers.length}`], ['필드 장비 드랍', `${pct(c.gearDrop.field)} (T1 ${pct(c.gearDrop.fieldT1)})`], ['사망 후 부활', `${c.respawnSec}초`],
+    ['만렙', `${fmtLevel(D.meta.maxLevel, "Lv ")}`], ['1차 전직', `${fmtLevel(c.advanceLevel, "Lv ")}`], ['각성', `${fmtLevel(c.awakenLevel, "Lv ")}`], ['치명타 배율', `×${c.critMul}`],
+    ['강화 한계', `+${c.enhanceMax}`], ['장비 티어', `T1~T${D.tiers.length}`], ['사망 후 부활', `${c.respawnSec}초`],
   ];
   const news = D.news.slice(0, 3);
   return `
@@ -193,7 +222,7 @@ function pageHome() {
       <a href="#/growth#unlocks"><b>레벨 해금</b><span>펫·선술집 의뢰·전직처럼 레벨마다 열리는 시스템 ${D.unlocks.length}개.</span></a>
     </div>
     <div class="home-sec"><h2>둘러보기</h2></div>
-    <div class="grid tiles">${homeTiles().map(([r, img, t, s]) => `<a class="tile" href="#/${r}"><span class="ti"><img src="img/menu/${img}.png" alt="" width="44" height="44"></span><div><b>${esc(t)}</b><span>${esc(s)}</span></div></a>`).join('')}</div>
+    <div class="grid tiles">${homeTiles().map(([r, img, t, s]) => `<a class="tile" href="#/${r}"><span class="ti"><img src="${img.includes('/') ? esc(img) : `img/menu/${img}.png`}" alt="" width="44" height="44"></span><div><b>${esc(t)}</b><span>${esc(s)}</span></div></a>`).join('')}</div>
     ${news.length ? `<div class="home-sec"><h2>최근 업데이트</h2><a href="#/news">모두 보기</a></div>
     <div class="news-list">${news.map((n) => `<a class="news-item" href="#/news#${esc(n.id)}"><span class="ver">${esc(n.version)}</span><div><b>${esc(n.title)}</b><span class="date">${esc(n.date)}</span></div><ul>${n.summary.slice(0, 4).map((l) => `<li>${esc(l)}</li>`).join('')}</ul></a>`).join('')}</div>` : ''}
     <div class="home-sec"><h2>핵심 수치</h2></div>
@@ -222,7 +251,8 @@ function unlockHref(id) {
     pets: '#/growth#pets', tavernJobs: '#/world#tavern', duel: '#/world#duel', guildWar: '#/world#guild-war', exchange: '#/world#exchange', guild: '#/world#guild-rank',
     advance1: '#/classes', advance2: '#/classes', advance3: '#/classes', raid: raid ? `#/world#raid-${raid.id}` : '#/world', life: '#/world#life',
     infinite: `#/world#raid-${D.infinite.id}`, worldboss: D.worldBosses[0] ? `#/world#wb-${D.worldBosses[0].id}` : '#/world', guildRaid: guildRaid ? `#/world#raid-${guildRaid.id}` : '#/world',
-    relics: '#/growth#relics', codex: '#/growth#codex', treasureDungeon: '#/world#dungeons', transcend: '#/growth#transcend', voyage: '#/growth#voyage',
+    relics: '#/growth#relics', codex: '#/growth#codex', sunkenTrace: '#/growth#sunken-trace', treasureDungeon: '#/world#dungeons', transcend: '#/growth#transcend', runes: '#/growth#runes',
+    lanes: D.lanes ? '#/lanes' : '#/growth#unlocks', hills: D.hills ? '#/hills' : '#/growth#unlocks', homes: D.homes ? '#/homes' : '#/growth#unlocks', castle: xdList().length ? '#/explore' : '#/growth#unlocks',
   };
   return map[id] ?? '#/growth#unlocks';
 }
@@ -234,7 +264,7 @@ function pageGuide() {
   const push = (lv, html) => events.push({ lv, html });
   for (const u of D.unlocks) push(u.level, `<a href="${unlockHref(u.id)}"><b>${esc(u.name)}</b></a> — ${esc(u.desc)}`);
   push(D.constants.awakenLevel, '<a href="#/classes"><b>각성</b></a> — 선택 없이 4번 스킬이 강해집니다.');
-  for (const r of D.raids) if (!r.ladder && !r.guild) push(r.minLevel, `레이드 <a href="#/world#raid-${esc(r.id)}"><b>${esc(r.name)}</b></a> 입장 · ${r.minParty === 1 ? '혼자' : r.minParty}~${r.size}인`);
+  for (const r of D.raids) if (!r.ladder && !r.guild && !r.closed) push(r.minLevel, `레이드 <a href="#/world#raid-${esc(r.id)}"><b>${esc(r.name)}</b></a> 입장 · ${r.minParty === 1 ? '혼자' : r.minParty}~${r.size}인`);
   const hd = D.dungeons.hidden;
   push(hd.minLevel, `<a href="#/world#hidden"><b>${esc(hd.name)}</b></a> — ${hd.periodHours}시간에 한 번 필드 어딘가에 입구가 열립니다.`);
   const call = M.quests.get(D.questLines.raidCall);
@@ -242,24 +272,24 @@ function pageGuide() {
   const bounty = M.quests.get(D.questLines.bountyRaid[0]);
   if (bounty) push(bounty.minLevel, `<a href="#/world#quest-lines"><b>성역 토벌 의뢰</b></a> — ${esc(bounty.npc)}의 레이드·사냥 의뢰 줄기`);
   const within = (a, b) => events.filter((e) => e.lv >= a && e.lv < b).sort((x, y) => x.lv - y.lv);
-  const evList = (list) => (list.length ? `<ul class="plain small">${list.map((e) => `<li><span class="chip">Lv${e.lv}</span> ${e.html}</li>`).join('')}</ul>` : '');
+  const evList = (list) => (list.length ? `<ul class="plain small">${list.map((e) => `<li><span class="chip">${fmtLevel(e.lv)}</span> ${e.html}</li>`).join('')}</ul>` : '');
   const hub = D.islands.find((i) => i.hub);
   // 사냥 의뢰(반복) — 그 전 커밋으로 만든 데이터에는 없다(null)
   const hb = D.huntBoard ?? null;
   const huntLine = (id) => {
     const rows = hb ? hb.rows.filter((r) => r.island === id) : [];
-    return rows.length ? `<p class="small"><a href="#/growth#hunt-board"><b>${esc(hb.name)}</b></a> · ${rows.map((r) => `${mobLink(r.mob)} ${fmt(r.n)}마리`).join(' · ')}</p>` : '';
+    return rows.length ? `<p class="small"><a href="#/growth#hunt-board"><b>${esc(hb.name)}</b></a> · ${rows.map((r) => `${mobLink(r.mob)} ${fmt(r.n)}마리${r.coreGold > 0 ? ` · ${fmt(r.coreGold)} 골드` : ''}`).join(' · ')}</p>` : '';
   };
-  const ladder = D.raids.filter((r) => r.ladder);
+  const ladder = D.raids.filter((r) => r.ladder && !r.closed);
   const steps = [
-    `<div class="card road-step" id="step-start"><span class="lv">시작</span><h3><a href="#/world#prologue">서막 — ${esc(D.prologue.island)}</a></h3><p class="small">새 캐릭터는 서막(건너뛸 수 있음)을 치른 뒤 Lv1로 <a href="#/world#isl-${esc(hub?.id ?? '')}">${esc(D.village.name)}</a> 부두에서 깨어나고, 깨어나는 컷신이 끝나면 하린의 배로 곧장 태초마을에 닿아 첫 사냥 퀘스트 「해안의 무덤 거미」를 받은 채 시작합니다(${esc(D.village.name)} 도입 퀘스트의 보상은 그대로 받고, 첫 무기는 바로 손에 쥡니다). ${esc(D.village.name)}은 모든 항로가 모이는 중심 마을로, 대장간·잡화점·창고·젬 상점이 있고 레이드·일일 던전·필드 보스 원정은 선술집 주인에게서 출발합니다. 섬 사이는 뱃사공의 배로 옮겨 다닙니다.</p></div>`,
+    `<div class="card road-step" id="step-start"><span class="lv">시작</span><h3><a href="#/world#prologue">서막 — ${esc(D.prologue.island)}</a></h3><p class="small">새 캐릭터는 서막(건너뛸 수 있음)을 치른 뒤 ${fmtLevel(1)}로 <a href="#/world#isl-${esc(hub?.id ?? '')}">${esc(D.village.name)}</a> 부두에서 깨어나고, 깨어나는 컷신이 끝나면 하린의 배로 곧장 태초마을에 닿아 첫 사냥 퀘스트 「해안의 무덤 거미」를 받은 채 시작합니다(${esc(D.village.name)} 도입 퀘스트의 보상은 그대로 받고, 첫 무기는 바로 손에 쥡니다). ${esc(D.village.name)}은 모든 항로가 모이는 중심 마을로, 대장간·잡화점·창고·젬 상점이 있고 레이드·일일 던전·필드 보스 원정은 선술집 주인에게서 출발합니다. ${D.lanes ? '섬 사이는 <a href="#/lanes">뱃길</a>에서 배를 직접 몰아 오갑니다.' : '섬 사이는 뱃사공의 배로 옮겨 다닙니다.'}</p></div>`,
     ...field.map((isl, i) => {
       const [a, b] = isl.levelRange;
       const mobs = isl.mobs.map((id) => M.mobs.get(id)).filter((m) => m?.kind === 'field');
       const boss = isl.bossId ? M.mobs.get(isl.bossId) : null;
-      return `<div class="card road-step" id="step-${esc(isl.id)}"><span class="lv">Lv ${a} ~ ${b}</span><h3><a href="#/world#isl-${esc(isl.id)}">${esc(isl.name)}</a> <span class="chip">입장 Lv${isl.minLevel}</span></h3><p class="small muted">사냥터 · 몬스터 ${mobs.length}종${boss ? ` · 섬 보스 ${esc(boss.name)}` : ''} · 퀘스트 ${isl.quests.length}개 · 상점 ${isl.shopTiers.map((t) => `T${t}`).join('·')}</p>${huntLine(isl.id)}${evList(within(i === 0 ? 0 : a, i === field.length - 1 ? max : b))}</div>`;
+      return `<div class="card road-step" id="step-${esc(isl.id)}"><span class="lv">${levelRange(a, b, "Lv ", " ~ ")}</span><h3><a href="#/world#isl-${esc(isl.id)}">${esc(isl.name)}</a> <span class="chip">입장 ${fmtLevel(isl.minLevel)}</span></h3><p class="small muted">사냥터 · 몬스터 ${mobs.length}종${boss ? ` · 섬 보스 ${esc(boss.name)}` : ''} · 퀘스트 ${isl.quests.length}개 · 상점 ${isl.shopTiers.map((t) => `T${t}`).join('·')}</p>${huntLine(isl.id)}${evList(within(i === 0 ? 0 : a, i === field.length - 1 ? max : b))}</div>`;
     }),
-    `<div class="card road-step" id="step-max"><span class="lv">Lv ${max} · 만렙</span><h3>만렙 뒤에도</h3>${evList(within(max, Infinity))}<ul class="plain small">${ladder.length ? `<li><a href="#/world#raid-${esc(ladder[0].id)}"><b>${esc(ladder[0].name.replace(/\s*\(.*\)$/, ''))}</b></a> — 만렙 레이드 사다리 ${ladder.length}단계(${ladder.map((r) => esc(r.ladder.stepName)).join(' → ')}), 단계마다 입장 전투력이 오르고 그보다 전투력이 낮으면 들어갈 수 없습니다.</li>` : ''}<li><a href="#/growth#season"><b>시즌 보물</b></a> — 날마다 바뀌는 시즌 임무, 주간 보물과 교환소</li></ul></div>`,
+    `<div class="card road-step" id="step-max"><span class="lv">${fmtLevel(max, "Lv ")} · 만렙</span><h3>만렙 뒤에도</h3>${evList(within(max, Infinity))}<ul class="plain small">${ladder.length ? `<li><a href="#/world#raid-${esc(ladder[0].id)}"><b>${esc(ladder[0].name.replace(/\s*\(.*\)$/, ''))}</b></a> — 레이드 사다리 ${ladder.length}단계(${ladder.map((r) => esc(r.ladder.stepName)).join(' → ')}), 단계마다 입장 전투력이 오르고 그보다 전투력이 낮으면 들어갈 수 없습니다.</li>` : ''}<li><a href="#/growth#season"><b>시즌 보물</b></a> — 날마다 바뀌는 시즌 임무, 주간 보물과 교환소</li></ul></div>`,
   ];
   return `${head('모험 길잡이', '레벨에 맞는 사냥터와 그때 열리는 콘텐츠를 차례대로 모았습니다. 이름을 누르면 자세한 문서로 갑니다.')}
     <div class="road">${steps.join('')}</div>`;
@@ -272,7 +302,7 @@ function pageDamage() {
     `<a href="#/classes/${k.id}">${esc(k.name)}</a>`, DMG[k.dmgType], esc(k.styleName), R(k.skillMul === 1 ? '—' : `×${k.skillMul}`), R(k.baseAtk), R(`×${k.classMul.atk}`), R(k.growth.find((g) => g.level === 100)?.atk ?? '-'), R(k.growth.find((g) => g.level === D.meta.maxLevel)?.atk ?? '-'), R(`${k.critPct}%`),
   ]));
   const rarRows = c.grades.list.map((r) => tr([`<span class="rar-${r.id}">${esc(r.name)}</span>`, ...c.grades.mulExamples.map((ex) => R(`×${ex.mul.find((x) => x.rarity === r.id).mul}`))]));
-  const enhRows = EQUIP.map((k) => tr([KIND[k], R(`+${pct(c.enhanceBonusPer[k])}`), R(`×${(1 + c.enhanceBonusPer[k] * c.enhanceMax).toFixed(2)}`)]));
+  const enhRows = c.enhanceMul.map((m, lv) => tr([R(lv > c.enhanceMax ? '각성' : `+${lv}`), R(`×${m}`)]));
   return `
     ${head('데미지 공식', '게임 서버가 쓰는 식 그대로입니다.')}
     <div class="stack">
@@ -296,14 +326,14 @@ function pageDamage() {
     <div id="calc-root"></div>
 
     <h2>공격력은 어떻게 정해지나</h2>
-    <div class="formula">공격력 = (직업 기본값(Lv1) + 레벨당 공격력 × (레벨 − 1) + 장비 공격력 합) × 직업 계수
+    <div class="formula">공격력 = (직업 기본값(${fmtLevel(1)}) + 레벨당 공격력 × (레벨 − 1) + 장비 공격력 합) × 직업 계수
 전직 패시브(공격력 %)는 직업 기본값(레벨 성장 포함) 쪽에만 곱함 (+ 올스탯)
-장비 수치 = 반올림(기본 수치 × 등급 배율 × (1 + 강화 단계 × 상승률))</div>
+장비 수치 = 올림(등급별 기본값 × 강화 배율 × 초월 배율)</div>
     <p class="muted small">전직 공격력 %는 장비 공격력(무기·장갑·반지)에는 붙지 않습니다. 물리·마법 공격력은 같은 값에서 출발하고, 직업 피해 종류(물리/마법)에 맞는 쪽을 씁니다.</p>
-    ${table(['직업', '계열', '직업 계열', { t: '스킬 피해', c: 'r' }, { t: '기본 공격력(Lv1, 계수 전)', c: 'r' }, { t: '직업 공격 계수', c: 'r' }, { t: 'Lv100 일반 장비 공격력', c: 'r' }, { t: `Lv${D.meta.maxLevel} 일반 장비 공격력`, c: 'r' }, { t: '치명타', c: 'r' }], classRows)}
+    ${table(['직업', '계열', '직업 계열', { t: '스킬 피해', c: 'r' }, { t: `기본 공격력(${fmtLevel(1)}, 계수 전)`, c: 'r' }, { t: '직업 공격 계수', c: 'r' }, { t: `${fmtLevel(100)} 일반 장비 공격력`, c: 'r' }, { t: `${fmtLevel(D.meta.maxLevel)} 일반 장비 공격력`, c: 'r' }, { t: '치명타', c: 'r' }], classRows)}
     <div class="grid g2" style="margin-top:12px">
-      <div>${table(['등급', ...c.grades.mulExamples.map((ex) => ({ t: `T${ex.tier} 배율`, c: 'r' }))], rarRows)}<p class="muted small" style="margin-top:6px">등급 한 칸 = 티어 ¼칸(한 칸 최소 ×${c.grades.minMul}) · 티어마다 다른 곡선이라 <a href="#/drops">드랍률</a>에서 자세히 봅니다.</p></div>
-      <div>${table(['장비 칸', { t: '강화 1단계당', c: 'r' }, { t: `+${c.enhanceMax} 배율`, c: 'r' }], enhRows)}</div>
+      <div>${table(['등급', ...c.grades.mulExamples.map((ex) => ({ t: `T${ex.tier} 검 일반 대비`, c: 'r' }))], rarRows)}<p class="muted small" style="margin-top:6px">등급별 기본값은 장비마다 다릅니다. <a href="#/drops#grades">장비 등급</a>에서 자세히 봅니다.</p></div>
+      <div>${table(['단계', { t: '수치 배율', c: 'r' }], enhRows)}</div>
     </div>
 
     <h2>HP·MP</h2>
@@ -334,9 +364,9 @@ function pageDamage() {
     <div class="formula">받는 피해 = max(1, 반올림(몬스터 공격력 × 공격 계수 × 편차))</div>
     <ul class="plain">
       <li>몬스터는 치명타가 없습니다. 근접 공격은 휘두르기 시작 뒤 조금 있다 판정되어 대시로 피할 수 있습니다. 보스의 공격(즉사 제외)은 대시가 시작되는 ${c.dashIframeSec}초 동안 빗나갑니다 — 맞는 순간에 딱 맞춰야 합니다.</li>
-      <li>정예 몬스터는 같은 섬 기준 몬스터보다 HP ×${c.elite.hpMul}, 공격력 ×${c.elite.atkMul}, 레벨 +${c.elite.levelBonus}입니다.</li>
+      <li>정예 몬스터는 구역마다 따로 정한 HP·공격력을 가지며(몬스터 도감에 표시) 레벨은 기준 몬스터 +${c.elite.levelBonus}입니다.</li>
       <li>레이드 보스는 제한 시간 안에 못 잡으면 격노해 피해가 커집니다(지역·레이드 참고).</li>
-      <li><b>고레벨 사냥터</b>(Lv${c.hunt.fromLevel}~ 일반·정예 몬스터)는 레벨이 오를수록 HP·공격력이 커져 Lv${c.hunt.hp[1][0]}부터 HP ×${c.hunt.hp[1][1]}, 공격력 ×${c.hunt.atk[1][1]}입니다. 대신 경험치를 더 주고(<a href="#/growth">성장·강화</a>), <b>특수 공격</b>을 씁니다 — 근접 몬스터는 ${c.hunt.skill.melee.cdSec}초마다 '${esc(c.hunt.skill.melee.name)}'(제자리 반경 ${c.hunt.skill.melee.r}, ${c.hunt.skill.melee.warnSec}초 예고, 계수 ${Math.round(c.hunt.skill.melee.coef * 100)}%), 원거리 몬스터는 ${c.hunt.skill.proj.cdSec}초마다 '${esc(c.hunt.skill.proj.name)}'(대상 발밑 반경 ${c.hunt.skill.proj.r}, ${c.hunt.skill.proj.warnSec}초 예고, 계수 ${Math.round(c.hunt.skill.proj.coef * 100)}%). 바닥 표시를 보고 피하거나, 예고 중에 잡으면 취소됩니다. 정예는 재사용 대기 ×${c.hunt.skill.eliteCdMul}, 반경 +${c.hunt.skill.eliteR}.</li>
+      <li><b>고레벨 사냥터</b>(${fmtLevel(c.hunt.fromLevel)}~ 일반·정예 몬스터)는 레벨이 오를수록 HP·공격력이 커져 ${fmtLevel(c.hunt.hp[1][0])}부터 HP ×${c.hunt.hp[1][1]}, 공격력 ×${c.hunt.atk[1][1]}입니다. 대신 경험치를 더 주고(<a href="#/growth">성장·강화</a>), <b>특수 공격</b>을 씁니다 — 근접 몬스터는 ${c.hunt.skill.melee.cdSec}초마다 '${esc(c.hunt.skill.melee.name)}'(제자리 반경 ${c.hunt.skill.melee.r}, ${c.hunt.skill.melee.warnSec}초 예고, 계수 ${Math.round(c.hunt.skill.melee.coef * 100)}%), 원거리 몬스터는 ${c.hunt.skill.proj.cdSec}초마다 '${esc(c.hunt.skill.proj.name)}'(대상 발밑 반경 ${c.hunt.skill.proj.r}, ${c.hunt.skill.proj.warnSec}초 예고, 계수 ${Math.round(c.hunt.skill.proj.coef * 100)}%). 바닥 표시를 보고 피하거나, 예고 중에 잡으면 취소됩니다. 정예는 재사용 대기 ×${c.hunt.skill.eliteCdMul}, 반경 +${c.hunt.skill.eliteR}.</li>
     </ul>`;
 }
 
@@ -379,7 +409,7 @@ function renderCalc() {
     const exp = avg * (1 - crit) + Math.round(avg * D.constants.critMul) * crit;
     const perUse = exp * (cf.hits ?? 1);
     const kill = mob ? Math.ceil(mob.hp / perUse) : null;
-    const name = i === 0 ? `<span class="name-cell">${iconHtml}<span>${label}${locked ? ` <span class="chip">Lv${locked} 해금</span>` : ''}</span></span>` : `<span class="muted small">└ ${esc(cf.note ?? '')}</span>`;
+    const name = i === 0 ? `<span class="name-cell">${iconHtml}<span>${label}${locked ? ` <span class="chip">${fmtLevel(locked)} 해금</span>` : ''}</span></span>` : `<span class="muted small">└ ${esc(cf.note ?? '')}</span>`;
     return tr([name, R(`${Math.round(cf.coef * 100)}%${cf.hits > 1 ? ` ×${cf.hits}` : ''}${mul !== 1 ? ` <span class="muted small">×${mul}</span>` : ''}`), R(`${fmt(mn)} ~ ${fmt(mx)}`), R(`${fmt(Math.round(mn * D.constants.critMul))} ~ ${fmt(Math.round(mx * D.constants.critMul))}`), R(fmt(Math.round(perUse))), R(kill ?? '—')]);
   }).join('');
   const basicCoefs = [{ coef: cls.basic.coef, hits: cls.basic.hits ?? 1 }];
@@ -398,18 +428,18 @@ function renderCalc() {
     <div class="card calc-form">
       <div class="row">
         <label class="f">직업<select data-k="cls">${D.classes.map((k) => `<option value="${k.id}" ${k.id === cls.id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label>
-        <label class="f">레벨<input type="number" min="1" max="${D.meta.maxLevel}" value="${calc.level}" data-k="level"></label>
-        <label class="f">전직<select data-k="branch" ${canAdvance ? '' : 'disabled'}><option value="">견습${canAdvance ? '' : ` (Lv${D.constants.advanceLevel}부터)`}</option>${branches.map((b) => `<option value="${b.id}" ${b.id === calc.branch && canAdvance ? 'selected' : ''}>${esc(b.name)}${calc.level >= D.constants.secondLevel ? ` → ${esc(b.second.name)}` : ''}</option>`).join('')}</select></label>
+        <label class="f">레벨<input type="number" min="1" max="${levelValue(D.meta.maxLevel)}" value="${levelValue(calc.level)}" data-k="level"></label>
+        <label class="f">전직<select data-k="branch" ${canAdvance ? '' : 'disabled'}><option value="">견습${canAdvance ? '' : ` (${fmtLevel(D.constants.advanceLevel)}부터)`}</option>${branches.map((b) => `<option value="${b.id}" ${b.id === calc.branch && canAdvance ? 'selected' : ''}>${esc(b.name)}${calc.level >= D.constants.secondLevel ? ` → ${esc(b.second.name)}` : ''}</option>`).join('')}</select></label>
       </div>
       <div>
         <div class="row" style="justify-content:space-between;margin-bottom:6px"><b class="small">장비 <span class="muted">(오른쪽은 강화 단계)</span></b><button class="chip accent" type="button" data-act="gear">레벨에 맞는 상점 장비</button></div>
         <div class="stack" style="--gap:6px">${EQUIP.map((kind) => {
           const g = calc.gear[kind] ?? { id: '', enh: 0 };
-          return `<div class="gear-row"><span class="muted">${KIND[kind]}</span><select data-gear="${kind}"><option value="">없음</option>${gearOptions(kind).map((it) => `<option value="${it.id}" ${it.id === g.id ? 'selected' : ''}>${esc(it.name)} · ${rarName(it.rarity)} · Lv${it.reqLevel}${it.reqLevel > calc.level ? ' (착용 불가)' : ''}</option>`).join('')}</select><select data-enh="${kind}" aria-label="${KIND[kind]} 강화">${Array.from({ length: D.constants.enhanceMax + 2 }, (_, i) => `<option value="${i}" ${i === g.enh ? 'selected' : ''}>${i > D.constants.enhanceMax ? '각성' : `+${i}`}</option>`).join('')}</select></div>`;
+          return `<div class="gear-row"><span class="muted">${KIND[kind]}</span><select data-gear="${kind}"><option value="">없음</option>${gearOptions(kind).map((it) => `<option value="${it.id}" ${it.id === g.id ? 'selected' : ''}>${esc(it.name)} · ${rarName(it.rarity)} · ${fmtLevel(it.reqLevel)}${it.reqLevel > calc.level ? ' (착용 불가)' : ''}</option>`).join('')}</select><select data-enh="${kind}" aria-label="${KIND[kind]} 강화">${Array.from({ length: D.constants.enhanceMax + 2 }, (_, i) => `<option value="${i}" ${i === g.enh ? 'selected' : ''}>${i > D.constants.enhanceMax ? '각성' : `+${i}`}</option>`).join('')}</select></div>`;
         }).join('')}</div>
       </div>
       <div class="row">
-        <label class="f" style="flex:1;min-width:200px">때릴 대상<select data-k="mob"><option value="">대상 지정 안 함</option>${mobGroups.map(([g, list]) => `<optgroup label="${esc(g)}">${list.map((m) => `<option value="${m.id}" ${m.id === calc.mob ? 'selected' : ''}>${esc(m.name)} (Lv${m.level})</option>`).join('')}</optgroup>`).join('')}</select></label>
+        <label class="f" style="flex:1;min-width:200px">때릴 대상<select data-k="mob"><option value="">대상 지정 안 함</option>${mobGroups.map(([g, list]) => `<optgroup label="${esc(g)}">${list.map((m) => `<option value="${m.id}" ${m.id === calc.mob ? 'selected' : ''}>${esc(m.name)} (${fmtLevel(m.level)})</option>`).join('')}</optgroup>`).join('')}</select></label>
       </div>
     </div>
     <div class="stack">
@@ -437,7 +467,7 @@ function bindCalc() {
     const k = t.dataset.k;
     if (k === 'cls') resetCalcFor(t.value);
     else if (k === 'level') {
-      calc.level = Math.min(D.meta.maxLevel, Math.max(1, Math.floor(Number(t.value) || 1)));
+      calc.level = inputLevel(t.value);
     } else if (k) calc[k] = t.value;
     if (t.dataset.gear) calc.gear[t.dataset.gear] = { id: t.value, enh: calc.gear[t.dataset.gear]?.enh ?? 0 };
     if (t.dataset.enh) calc.gear[t.dataset.enh] = { id: calc.gear[t.dataset.enh]?.id ?? '', enh: Number(t.value) };
@@ -460,57 +490,63 @@ function pageDrops() {
     const gearIds = mob.loot.entries.filter((e) => EQUIP.includes(M.items.get(e.itemId)?.kind));
     return 1 - gearIds.reduce((m, e) => m * (1 - e.chance), 1);
   };
-  const fieldMobs = D.mobs.filter((m) => m.kind !== 'raidAdd' && m.kind !== 'worldBossAdd').sort((a, b) => a.level - b.level);
-  const GRADE_TABLE = { field: '필드 표', fieldBoss: '섬 보스 표' };
+  // 탐험 던전 몬스터는 떨어뜨리는 것이 없다(보상은 완주 때)
+  const fieldMobs = D.mobs.filter((m) => m.kind !== 'raidAdd' && m.kind !== 'worldBossAdd' && !m.explore).sort((a, b) => a.level - b.level);
   const mobRows = fieldMobs.map((m) => {
     const other = m.loot.entries.filter((e) => !EQUIP.includes(M.items.get(e.itemId)?.kind)).map((e) => `${esc(M.items.get(e.itemId)?.name ?? e.itemId)} ${pct(e.chance)}`).join(', ');
     const gear = gearAll(m);
-    return tr([mobLink(m.id), MOB_KIND[m.kind], R(`${fmt(m.loot.gold[0])}~${fmt(m.loot.gold[1])}`), R(gear ? pct(gear) : '—'), R(gear ? `T${m.gearTier}` : '—'), gear ? GRADE_TABLE[m.gearGrades] : '—', `<span class="small">${other || '—'}</span>`]);
+    return tr([mobLink(m.id), MOB_KIND[m.kind], R(`${fmt(m.loot.gold[0])}~${fmt(m.loot.gold[1])}`), R(gear ? pct(gear) : '—'), R(gear ? `T${m.gearTier}` : '—'), gear ? `<a href="#/mobs/${esc(m.id)}">등급표</a>` : '—', `<span class="small">${other || '—'}</span>`]);
   });
-  // 섬마다 상자 표가 따로 있다(그 섬 물약·베리, 섬 시작 레벨 티어 장비)
-  const chestRows = D.islands.filter((isl) => isl.chestLoot).map((isl) => {
-    const loot = isl.chestLoot;
+  const chestRows = (D.hills ? [D.hills] : []).map((isl) => {
+    const loot = isl.chests.loot;
     const gearIds = loot.entries.filter((e) => EQUIP.includes(M.items.get(e.itemId)?.kind));
     const gearP = 1 - gearIds.reduce((m, e) => m * (1 - e.chance), 1);
+    const potion = loot.entries.find((e) => M.items.get(e.itemId)?.kind === 'potion');
+    const potionMin = potion?.qty?.[0] ?? 1;
+    const potionMax = potion?.qty?.[1] ?? potionMin;
+    const potionText = potion ? `${pct(potion.chance)} · ${potionMin === potionMax ? fmt(potionMin) : `${fmt(potionMin)}~${fmt(potionMax)}`}개` : '—';
     const scroll = loot.entries.find((e) => e.itemId === D.scrolls.id);
     const gearTier = M.items.get(gearIds[0]?.itemId)?.tier;
-    return tr([islandLink(isl.id), R(`${fmt(loot.gold[0])}~${fmt(loot.gold[1])}`), R('100%'), R(pct(loot.entries.find((e) => e.itemId === 'scroll_return')?.chance ?? 0)), R(`${pct(gearP)}${gearTier ? ` · T${gearTier}` : ''}`), R(scroll ? pct(scroll.chance) : '—')]);
+    return tr([islandLink(isl.id), R(`${fmt(loot.gold[0])}~${fmt(loot.gold[1])}`), R(potionText), R(pct(loot.entries.find((e) => e.itemId === 'scroll_return')?.chance ?? 0)), R(`${pct(gearP)}${gearTier ? ` · T${gearTier}` : ''}`), R(scroll ? pct(scroll.chance) : '—')]);
   });
   const gradeRows = g.list.map((r) => tr([`<span class="rar-${r.id}">${esc(r.name)}</span>`, R(`${r.step}칸`), ...g.mulExamples.map((ex) => R(`×${ex.mul.find((x) => x.rarity === r.id).mul}`))]));
-  const tierRows = D.tiers.map((t) => tr([R(`T${t.tier}`), esc(t.set), R(`Lv${t.fromLevel}`), R(t.band), t.shops.map(islandLink).join(', ') || '—', t.bosses.map(mobLink).join(', ') || '—']));
-  const raidSetRows = D.raidSets.map((s) => tr([R(s.rank), s.raidId ? islandLink(s.raidId) : esc(s.raidName), R(`Lv${s.reqLevel}`), esc(`${s.prefix} 세트`), s.bossId ? mobLink(s.bossId) : '—']));
+  const tierRows = D.tiers.map((t) => tr([R(`T${t.tier}`), esc(t.set), R(`${fmtLevel(t.fromLevel)}`), R(t.band), t.shops.map(islandLink).join(', ') || '—', t.bosses.map(mobLink).join(', ') || '—']));
+  const raidSetRows = D.raidSets.map((s) => tr([R(s.rank), s.raidId ? islandLink(s.raidId) : esc(s.raidName), R(`${fmtLevel(s.reqLevel)}`), esc(`${s.prefix} 세트`), s.bossId ? mobLink(s.bossId) : '—']));
   const inf = D.infinite;
   // 파티 베리 나눔 섬(처치 베리를 경험치처럼 인원 몫만 — 잠긴 섬은 D.islands에 없다)
   const goldSplit = D.islands.filter((isl) => isl.partyGoldSplit).map((isl) => islandLink(isl.id)).join(', ');
-  const raidRows = D.raids.map((r) => {
-    const set = D.raidSets.find((s) => s.raidId === r.id);
-    return tr([islandLink(r.id), R(`Lv${r.minLevel}`), `${set ? `${esc(set.prefix)} 세트` : '보스 세트'} 1점 ${r.rewards.gearChance >= 1 ? '확정' : pct(r.rewards.gearChance)}${r.rewards.firstClearUnique ? ' · 캐릭터 첫 클리어 때 원하는 부위 1개를 유니크로(히든 직업 제외)' : ''}${r.dawn ? ` · ${itemLink(r.dawn)} 1명(파티장 지정 또는 무작위)` : ''}`, r.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ×${i.qty}`).join(', ')]);
+  const raidRows = D.raids.filter((r) => !r.closed).map((r) => {
+    const set = raidGearSet(r);
+    const rates = raidRatesHtml(r), first = r.rewards.firstClear;
+    return tr([islandLink(r.id), R(`${fmtLevel(r.minLevel)}`), `${set ? `${esc(set.prefix)} 세트` : '보스 세트'}${rates ? ` ${rates}` : ''}${first ? ` · 캐릭터 첫 클리어 때 원하는 부위 1개를 <span class="rar-${first}">${esc(rarName(first))}</span> 등급으로(히든 직업 제외)` : ''}${r.dawn ? ` · ${itemLink(r.dawn)} 1명(파티장 지정 또는 무작위)` : ''}`, r.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ×${i.qty}`).join(', ') || '—']);
   });
-  const wbRows = D.worldBosses.map((w) => tr([islandLink(w.islandId), R(`지분만큼(최소 ${w.floorSharePct}%)`), [w.rewards.legendaryChance ? `전설 등급 min(100%, ${pct(w.rewards.legendaryChance)} × 몫)(내 레벨 티어 장비 부위)` : '', `${itemLink(w.rareDrop.itemId)} ${pct(w.rareDrop.chance)} × 내 기여 ÷ 1위`].filter(Boolean).join(' · '), `풀 ${fmt(w.rewards.gold)} 베리 · ${esc(D.gems.name)} ${w.rewards.gems[0]}~${w.rewards.gems[1]}개 · ${w.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ${i.qty[0]}~${i.qty[1]}개`).join(', ')} · 경험치(${levelShare(pct(w.rewards.expLevelFrac))})`]));
+  const wbRows = D.worldBosses.map((w) => tr([islandLink(w.islandId), R(`지분만큼(최소 ${w.floorSharePct}%)`), [w.rewards.legendaryChance ? `전설 등급 min(100%, ${pct(w.rewards.legendaryChance)} × 몫)(내 레벨 티어 장비 부위)` : '', `${itemLink(w.rareDrop.itemId)} ${pct(w.rareDrop.chance)} × 내 기여 ÷ 1위`].filter(Boolean).join(' · '), `풀 ${[w.rewards.gold > 0 ? `${fmt(w.rewards.gold)} 베리` : '', `${esc(D.gems.name)} ${w.rewards.gems[0]}~${w.rewards.gems[1]}개`, w.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ${i.qty[0]}~${i.qty[1]}개`).join(', ')].filter(Boolean).join(' · ')} · 경험치(${fbossExp(w)})`]));
   return `
     ${head('드랍률', '게임 서버의 전리품 규칙 그대로입니다.')}
     <h2 style="margin-top:0">몬스터 한 마리를 잡으면</h2>
     <ol class="plain">
       <li><b>베리</b>: 처치에 함께한 사람마다 따로 굴려 바로 들어옵니다(줍지 않아도 됨).${goldSplit ? ` 단, ${goldSplit}에서는 경험치처럼 인원수로 나눠 받습니다 — 1인당 (1 + ${c.partyExpBonus} × (인원 − 1)) ÷ 인원(2명 ${Math.round(((1 + c.partyExpBonus) / 2) * 100)}%, 4명 ${Math.round(((1 + c.partyExpBonus * 3) / 4) * 100)}%).` : ''}</li>
-      <li><b>전리품</b>: 몬스터 드랍표의 항목마다 <b>독립적으로</b> 한 번씩 굴립니다. 몬스터당 한 번이며, 바닥에 떨어진 뒤 ${c.dropOwnerSec}초 동안은 처치에 함께한 사람(파티 포함)만 보고 주울 수 있고(다른 사람 화면에는 보이지 않음), ${c.dropDespawnSec}초 뒤 사라집니다. ${itemLink(D.scrolls.id)}도 여기서 나옵니다(필드 몬스터 ${pct(D.scrolls.fieldDrop)}).</li>
-      <li><b>장비</b>: 몬스터 레벨의 티어 장비 11종이 드랍표에 들어 있고(하나 이상 나올 확률 필드 몬스터 ${pct(c.gearDrop.field)}(T1은 ${pct(c.gearDrop.fieldT1)}) · 섬 보스 ${pct(c.gearDrop.boss)}), 떨어질 때 <a href="#/drops#grades">등급</a>을 한 번 굴립니다. 정예는 레벨 보너스를 뺀 원종 레벨의 티어입니다.</li>
+      <li><b>전리품</b>: 몬스터 드랍표의 항목마다 <b>독립적으로</b> 한 번씩 굴립니다. 몬스터당 한 번이며, 바닥에 떨어진 뒤 ${c.dropOwnerSec}초 동안은 처치에 함께한 사람(파티 포함)만 보고 주울 수 있고(다른 사람 화면에는 보이지 않음), ${c.dropDespawnSec}초 뒤 사라집니다. ${itemLink(D.scrolls.id)}도 몬스터마다 정해진 확률로 나옵니다.</li>
+      <li><b>장비</b>: 몬스터마다 정해진 장비가 떨어지면 <a href="#/drops#grades">등급</a>을 한 번 굴립니다. 정예는 레벨 보너스를 뺀 원종 레벨의 티어입니다.</li>
     </ol>
 
     <h2 id="grades">장비 등급</h2>
-    <p>장비의 등급은 아이템 종류가 아니라 <b>얻을 때 굴려서</b> 정해집니다. 등급은 ${g.list.map((r) => `<span class="rar-${r.id}">${esc(r.name)}</span>`).join(' → ')} 6단계입니다. <b>등급 한 칸은 티어 ¼칸</b>이되 한 칸에 최소 ×${g.minMul}입니다: 티어 간격이 큰 T1·T2는 ${esc(rarName('legendary'))}(4칸)이 다음 티어 ${esc(rarName('common'))}과 같고, T3부터는 한 칸마다 ×${g.minMul}입니다. 티어 장비·레이드 세트 모두 ${esc(g.mergeCaps.name)}까지 합성할 수 있고, ${esc(rarName('unique'))}는 레이드 보스 드랍으로만 나옵니다.</p>
-    ${table(['등급', { t: '칸', c: 'r' }, ...g.mulExamples.map((ex) => ({ t: `T${ex.tier} (${esc(ex.name)}) 배율`, c: 'r' }))], gradeRows)}
-    <p class="muted small" style="margin-top:8px">배율은 그 장비 일반 등급 수치에 곱하는 값입니다. 티어 사이는 로그 선형으로 이어 계산합니다. 등급 개편 전 장비(옛 전설·영웅·유니크)는 옛 고정 배율(${Object.entries(c.rarityMul).filter(([k]) => k !== 'absolute').map(([k, v]) => `<span class="rar-${k}">${rarName(k)}</span> ×${v}`).join(' · ')})을 씁니다.</p>
+    <p>장비의 등급은 아이템 종류가 아니라 <b>얻을 때 굴려서</b> 정해집니다. 등급은 ${g.list.map((r) => `<span class="rar-${r.id}">${esc(r.name)}</span>`).join(' → ')} 6단계입니다. 티어 장비·레이드 세트 모두 ${esc(g.mergeCaps.name)}까지 합성할 수 있고, ${esc(rarName('unique'))}는 레이드 보스 드랍으로만 나옵니다.</p>
+    ${table(['등급', { t: '칸', c: 'r' }, ...g.mulExamples.map((ex) => ({ t: `T${ex.tier} (${esc(ex.name)}) 검 일반 대비`, c: 'r' }))], gradeRows)}
+    <p class="muted small" style="margin-top:8px">등급별 기본값은 장비마다 표로 정해져 있습니다(아이템 페이지 「등급별 수치」). 위 배율은 태초의 검(T1)·T5 검 기준 일반 대비 비율입니다.</p>
     ${table(['어디서', '등급'], [
-      tr([`필드 몬스터·정예${chestRows.length ? '·보물상자' : ''}의 티어 장비`, esc(g.fieldText)]),
+      tr(['일반 필드 몬스터의 티어 장비', '몬스터마다 다릅니다. 몬스터 이름을 누르면 등급별 확률을 볼 수 있습니다.']),
+      tr(['정예의 티어 장비', esc(g.fieldText)]),
       tr(['섬 보스의 티어 장비', esc(g.fieldBossText)]),
+      ...(chestRows.length ? [tr(['노을 언덕 보물상자의 티어 장비', esc(g.chestText)])] : []),
       tr([`${esc(inf.name)} — 티어 장비`, `${esc(g.infiniteText)} · 웨이브 클리어마다 ${pct(g.infiniteChance.wave)}(보스 웨이브 ${pct(g.infiniteChance.boss)}) · ${inf.gear.floorsPerTier}층마다 한 티어씩(1~${inf.gear.floorsPerTier}층 T1, ${inf.gear.floorsPerTier + 1}~${inf.gear.floorsPerTier * 2}층 T2 …), 내 레벨 티어까지`]),
       tr([`${esc(inf.name)} — 레이드 세트`, `${g.infiniteRaidRoll.fromWave}웨이브부터 웨이브 클리어마다 ${rarName('legendary')} ${pct(g.infiniteRaidRoll.legendary)} · ${rarName('unique')} ${pct(g.infiniteRaidRoll.unique)}(10웨이브마다 +${pct(g.infiniteRaidRoll.uniquePer10)}) (내가 입장할 수 있는 가장 높은 레이드 세트)`]),
-      tr(['레이드 클리어', `${esc(g.raidText)} — 그 보스 전용 세트 1점 확정`]),
+      tr(['레이드 클리어', '레이드마다 등급별 확률을 따로 굴려, 나온 등급마다 그 보스 전용 세트 1점(<a href="#/drops#raid-rewards">레이드 보상</a>)']),
     ])}
     <p class="muted small" style="margin-top:8px">같은 장비·같은 등급 세 개를 <a href="#/growth#merge">합성</a>하면 한 등급 위가 됩니다. 등급 개편 전의 전설·영웅·유니크 전용 장비는 가진 것은 그대로 쓰지만 더 이상 나오지 않습니다.</p>
     <h3 id="absolute"><span class="rar-absolute">${esc(g.absolute.name)}</span> 장비</h3>
-    <p>굴려서 나오는 등급 위에 따로 있는 최상위 장비입니다. 부위마다 지금 얻을 수 있는 가장 센 ${esc(rarName('unique'))} 장비(+0)의 <b>${g.absolute.overUnique}배</b> 수치에 모든 능력치 +${g.absolute.allStat}이 붙고, 착용 Lv${g.absolute.reqLevel}입니다. 귀속이 아니라 거래·거래소 등록·계정 창고 보관을 할 수 있고, 끼면 캐릭터에 붉은 금빛 불꽃이 둘러집니다(메뉴 › 설정 › 내 장비 후광으로 끕니다).</p>
-    <p>${g.absolute.raids.map((r) => `${islandLink(r.raid)} <b>${pct(r.chance)}</b>`).join(' · ')} — 클리어마다 참가자 각자 그 확률로 자기 직업이 낄 수 있는 ${esc(g.absolute.name)} 장비 1점이 나옵니다(입문·어려움은 나오지 않음, 이벤트 배율 없음, 나오면 서버 전체 공지). 후보: ${g.absolute.items.map((id) => itemLink(id)).join(' ')}</p>
+    <p>굴려서 나오는 등급 위에 따로 있는 최상위 장비입니다. 부위마다 지금 얻을 수 있는 가장 센 ${esc(rarName('unique'))} 장비(+0)의 <b>${g.absolute.overUnique}배</b> 수치에 모든 능력치 +${g.absolute.allStat}이 붙고, 착용 ${fmtLevel(g.absolute.reqLevel)}입니다. 귀속이 아니라 거래·거래소 등록·계정 창고 보관을 할 수 있습니다.</p>
+    <p>${g.absolute.raids.map((r) => `${islandLink(r.raid)} <b>${+(r.chance * 100).toFixed(5)}%</b>`).join(' · ')} — 클리어마다 참가자 각자 그 확률로 자기 직업이 낄 수 있는 ${esc(g.absolute.name)} 장비 1점이 나옵니다(이벤트 배율 없음, 나오면 서버 전체 공지). 후보: ${g.absolute.items.map((id) => itemLink(id)).join(' ')}</p>
     ${note(`처치에 함께한 사람: 막타를 친 사람과 한 대라도 때린 사람, 그리고 그 파티원 중 같은 맵(같은 채널)에 있는 사람 모두입니다. 가상 유저(봇) 파티 덕에만 함께한 경우 베리·경험치가 ${pct(c.botCarryShare)}로 줄어듭니다.`)}
 
     <h2 id="tiers">장비 티어 (T1~T${D.tiers.length})</h2>
@@ -518,15 +554,15 @@ function pageDrops() {
     ${table([{ t: '티어', c: 'r' }, '장비 세트', { t: '착용', c: 'r' }, { t: '레벨 구간', c: 'r' }, '파는 상점', '떨어뜨리는 섬 보스'], tierRows)}
 
     <h2 id="raid-sets">레이드 세트</h2>
-    <p class="muted small">레이드 보스마다 전용 세트가 하나씩 있습니다. 레이드를 클리어하면 그 세트 중 쓸 수 있는 부위 1점이 반드시 나옵니다(등급 ${esc(g.raidText)}). 순위는 티어 곡선 위의 기준점이라 수치·강화·각성 비용에 쓰입니다.</p>
+    <p class="muted small">레이드 보스마다 전용 세트가 하나씩 있습니다. 레이드를 클리어하면 레이드마다 정해진 등급별 확률을 따로 굴려, 나온 등급마다 그 세트 중 쓸 수 있는 부위 1점을 받습니다(<a href="#/drops#raid-rewards">레이드 보상</a>). 순위는 티어 곡선 위의 기준점이라 수치와 제련 비용에 쓰입니다. 강화·각성 비용은 장비 등급으로 정해집니다.</p>
     ${table([{ t: '순위', c: 'r' }, '레이드', { t: '입장', c: 'r' }, '장비 세트', '보스'], raidSetRows)}
 
     <h2>몬스터별 드랍</h2>
-    <p class="muted small">장비 칸은 그 몬스터 티어 장비 11종 중 하나 이상이 떨어질 확률입니다(항목마다 따로 굴림). 필드 몬스터 ${pct(c.gearDrop.field)}(T1은 ${pct(c.gearDrop.fieldT1)}), 섬 보스 ${pct(c.gearDrop.boss)}로 맞춰져 있고, 등급은 필드 표(${esc(g.fieldText)}) 또는 섬 보스 표(${esc(g.fieldBossText)})로 굴립니다. 항목별 확률은 몬스터 이름을 누르세요.</p>
+    <p class="muted small">장비 칸은 해당 몬스터의 장비 중 하나 이상이 떨어질 확률입니다. 몬스터 이름을 누르면 품목별 획득 확률과 획득 후 등급표를 볼 수 있습니다.</p>
     ${table(['몬스터', '종류', { t: '베리', c: 'r' }, { t: '장비', c: 'r' }, { t: '티어', c: 'r' }, '등급표', '기타'], mobRows, { scroll: true })}
 
-    ${chestRows.length ? `<h2>보물상자</h2>
-    <p class="muted small">섬마다 사냥터 곳곳과 마을 안에 있는 보물상자를 F로 엽니다. 상자는 정해진 자리가 없습니다 — 섬 안 무작위 자리에 나타나고 ${c.chestMoveSec[0]}~${c.chestMoveSec[1]}초마다 다른 자리로 옮깁니다(열 수 있는 사람이 곁에 있으면 조금 기다렸다 옮깁니다). 상자는 사람마다 따로라 남이 먼저 열어도 내 상자는 그대로이고, 내가 연 상자는 ${c.chestRespawnSec / 60}분 뒤 다시 열 수 있습니다(자리를 옮기거나 채널을 옮겨도 같은 상자는 기다려야 합니다). 그 섬 회복 물약 1~2개는 반드시 나오고, 장비는 그 섬 시작 레벨 티어(등급은 필드 표)입니다. 열 때마다 아주 드물게 ${itemLink('primal_sword')}이 나옵니다(확률은 아이템 페이지의 얻는 곳, 가방이 가득 차면 우편으로 옵니다).</p>
+    ${chestRows.length ? `<h2 id="chests">노을 언덕 보물상자</h2>
+    <p class="muted small">아주 드물게 ${itemLink('primal_sword')}도 나옵니다.</p>
     ${table(['섬', { t: '베리', c: 'r' }, { t: '회복 물약', c: 'r' }, { t: '귀환 두루마리', c: 'r' }, { t: '장비(아무거나)', c: 'r' }, { t: '강화서', c: 'r' }], chestRows)}` : ''}
 
     <h2 id="ruby">루비</h2>
@@ -544,18 +580,18 @@ function pageDrops() {
     ${cosmeticsSection()}
 
     <h2 id="gems">${esc(D.gems.name)} · 고급 상자</h2>
-    <p><b>${esc(D.gems.name)}</b>은 레이드 · ${esc(D.infinite.name)} · 필드 정예 몬스터에서 낮은 확률로, 필드 보스 원정에서는 확정으로 나오는 재화입니다(<b>계정 공용</b> — 같은 계정의 모든 캐릭터가 한 잔액을 함께 씁니다). 노을마을의 ${esc(npcNameOfRole('gem'))}에게서 쓸 수 있습니다(한 번에 ${D.gems.buyMax}개까지). Lv ${D.relics.level}부터는 <a href="#/growth#relics">유물</a> 뽑기에도 씁니다.</p>
+    <p><b>${esc(D.gems.name)}</b>은 ${[D.gems.drop.raid && '레이드', esc(D.infinite.name), D.gems.drop.elite && '필드 정예 몬스터'].filter(Boolean).join(' · ')}에서 낮은 확률로, 필드 보스 원정에서는 확정으로 나오는 재화입니다(<b>계정 공용</b> — 같은 계정의 모든 캐릭터가 한 잔액을 함께 씁니다). 노을마을의 ${esc(npcNameOfRole('gem'))}에게서 쓸 수 있습니다(한 번에 ${D.gems.buyMax}개까지). ${fmtLevel(D.relics.level, "Lv ")}부터는 <a href="#/growth#relics">유물</a> 뽑기에도 씁니다.</p>
     <div class="grid g2">
       <div class="card">
         <h3>얻는 곳</h3>
         <ul class="plain small">
-          <li>레이드 클리어 1회: ${pct(D.gems.drop.raid.chance)} 확률로 ${D.gems.drop.raid.qty[0]}~${D.gems.drop.raid.qty[1]}개(참가자마다 따로)</li>
+          ${D.gems.drop.raid ? `<li>레이드 클리어 1회: ${pct(D.gems.drop.raid.chance)} 확률로 ${D.gems.drop.raid.qty[0]}~${D.gems.drop.raid.qty[1]}개(참가자마다 따로)</li>` : ''}
           <li>${esc(D.infinite.name)} 웨이브 클리어: ${pct(D.gems.drop.wave.chance)} 확률로 ${D.gems.drop.wave.qty[0]}개, <b>${D.gems.drop.wave.highFromWave}웨이브부터 ${pct(D.gems.drop.wave.high)}</b> 확률로 ${D.gems.drop.wave.highQty[0]}~${D.gems.drop.wave.highQty[1]}개. 보스 웨이브는 확률 ×${D.gems.drop.wave.bossMul}</li>
-          <li>필드 정예 몬스터 처치: ${pct(D.gems.drop.elite.chance)} 확률로 ${D.gems.drop.elite.qty[0]}개(처치에 함께한 사람마다 따로, 레이드 · 던전 안 제외)</li>
+          ${D.gems.drop.elite ? `<li>필드 정예 몬스터 처치: ${pct(D.gems.drop.elite.chance)} 확률로 ${D.gems.drop.elite.qty[0]}개(처치에 함께한 사람마다 따로, 레이드 · 던전 안 제외)</li>` : ''}
           <li>생활 행동(채굴 · 낚시 1회, 농사 거두기 1칸): 채굴 ${pct(D.gems.drop.life.mine)} · 낚시 ${pct(D.gems.drop.life.fish)} · 농사 ${pct(D.gems.drop.life.farm)} 확률로 ${D.gems.drop.life.qty[0]}개</li>
           ${D.worldBosses.map((w) => `<li><a href="#/world#wb-${esc(w.id)}">${esc(w.name)}</a>: 기여한 사람 모두 풀 ${w.rewards.gems[0]}~${w.rewards.gems[1]}개 × 내 몫(최소 ${w.floorSharePct}%, 확률 반올림)</li>`).join('')}
           <li>선술집 의뢰 보상: ${D.tavern.tiers.map((t) => `${esc(t.name)} ${t.gems}개`).join(' · ')} — <a href="#/world#tavern">선술집 의뢰</a></li>
-          <li>게스트 계정 연동(이름·비밀번호 또는 Google): <b>계정당 한 번</b> ${D.gems.link.gems}개 — 연동 뒤 처음 입장할 때 계정에 들어옵니다. 게스트 캐릭터가 Lv.${D.gems.link.promptLevel}에 오르면 연동을 권하는 창이 뜹니다</li>
+          <li>게스트 계정 연동(이름·비밀번호 또는 Google): <b>계정당 한 번</b> ${D.gems.link.gems}개 — 연동 뒤 처음 입장할 때 계정에 들어옵니다. 게스트 캐릭터가 ${fmtLevel(D.gems.link.promptLevel, "Lv.")}에 오르면 연동을 권하는 창이 뜹니다</li>
         </ul>
         <h3 style="margin-top:12px">젬 상점</h3>
         ${table(['물건', { t: '젬', c: 'r' }, '효과'], D.gems.shop.map((e) => tr([itemLink(e.itemId), R(`<span style="white-space:nowrap">${e.gems}</span>`), `<span class="small">${esc(M.items.get(e.itemId)?.desc ?? '')}</span>`])))}
@@ -581,13 +617,13 @@ function pageDrops() {
 
     ${halloweenSection()}
 
-    <h2>레이드 보상</h2>
+    <h2 id="raid-rewards">레이드 보상</h2>
     ${table(['레이드', { t: '입장', c: 'r' }, '장비', '고정 보상'], raidRows)}
-    <p class="muted small" style="margin-top:8px">레이드 장비는 참가자마다 따로 굴리며, 내 직업이 쓸 수 있는 부위 중에서만 뽑힙니다. 등급은 ${esc(g.raidText)}입니다. 클리어마다 ${pct(D.gems.drop.raid.chance)} 확률로 ${esc(D.gems.name)}도 나옵니다.</p>
+    <p class="muted small" style="margin-top:8px">레이드 장비는 참가자마다, 등급마다 따로 굴리며(한 번에 여러 등급이 나올 수 있음) 내 직업이 쓸 수 있는 부위 중에서만 뽑힙니다.${D.gems.drop.raid ? ` 클리어마다 ${pct(D.gems.drop.raid.chance)} 확률로 ${esc(D.gems.name)}도 나옵니다.` : ''}</p>
 
     <h2>필드 보스 원정 보상</h2>
     ${table(['전장', { t: '기여 지분', c: 'r' }, '장비', '고정 보상'], wbRows)}
-    <p class="muted small" style="margin-top:8px">기여(보스에게 넣은 피해 + 지원·치유 점수)가 있는 사람 모두가 보상 풀을 지분만큼(최소 보장 몫까지) 나눠 받습니다. 지원은 내 강화(전투의 노래·3차 동료 버프·받는 피해 증가)로 아군 피해가 늘어난 몫 × ${c.worldBossSupWeight}(가장 많이 때린 사람 피해의 ${Math.round(c.worldBossSupCap * 100)}%까지), 치유는 보스와 싸우는 동안 다른 사람을 채운 양 × ${c.worldBossHealWeight}(자기 회복은 빼고)이며, 둘을 합쳐 가장 많이 때린 사람 피해의 ${Math.round(c.worldBossAssistCap * 100)}%까지만 셉니다. 시간이 다 되어 보스가 물러나면 깎은 HP 비율만큼만 받고, 전설 장비 · 성장 보너스 · 희귀 드랍은 처치 때만 나옵니다. 전장을 떠나 다른 곳에 있어도 받고, 접속을 끊었으면 그 캐릭터로 다음에 들어올 때 받습니다. 처치 경험치와 전리품은 없습니다.</p>`;
+    <p class="muted small" style="margin-top:8px">기여(보스에게 넣은 피해 + 지원·치유 점수)가 있는 사람 모두가 보상 풀을 지분만큼(최소 보장 몫까지) 나눠 받습니다. 지원은 내 강화(전투의 노래·3차 동료 버프·받는 피해 증가)로 아군 피해가 늘어난 몫 × ${c.worldBossSupWeight}(가장 많이 때린 사람 피해의 ${Math.round(c.worldBossSupCap * 100)}%까지), 치유는 보스와 싸우는 동안 다른 사람을 채운 양 × ${c.worldBossHealWeight}(자기 회복은 빼고)이며, 둘을 합쳐 가장 많이 때린 사람 피해의 ${Math.round(c.worldBossAssistCap * 100)}%까지만 셉니다. 모두 쓰러지거나 떠나도 보스 체력과 기여도는 그대로 남습니다. 시간이 다 되어 보스가 물러나면 깎은 HP 비율만큼만 받고, 전설 장비 · 희귀 드랍은 처치 때만 나옵니다. 전장을 떠나 다른 곳에 있어도 받고, 접속을 끊었으면 그 캐릭터로 다음에 들어올 때 받습니다. 처치 경험치와 전리품은 없습니다.</p>`;
 }
 const CASH_KIND = { starter: '스타터 팩', subscription: '월정액', rubyMonthly: '월간 루비', pass: '레벨 패스', pet: '펫', blessing: '서버 축복', bundle: '아이템', cosmetic: '꾸미기' };
 /** 루비 상점: 상품 표(꾸미기 상품은 꾸미기 표로) · 월정액·월간 루비·자석펫·축복·패스·선물 규칙 · 레벨 패스 단계별 보상 */
@@ -654,7 +690,7 @@ function cosGachaSection() {
       <li><b>가진 꾸미기는 나오지 않습니다.</b> 그 몫은 같은 등급의 아직 없는 꾸미기가 나눠 갖고, 한 등급을 모두 가졌으면 남은 등급이 원래 비율대로 나눕니다. 그 회차 꾸미기를 모두 가지면 더 뽑을 수 없습니다.</li>
       <li><b>천장</b>: 전설 없이 ${G.pity - 1}번을 뽑으면 ${G.pity}번째는 <b>아직 없는 전설 꾸미기</b>가 확정입니다. 전설이 나오면 처음부터 다시 셉니다. 뽑기권·루비 회차를 모두 세고, 회차가 바뀌어도 이어서 셉니다.</li>
       <li>회차가 끝나면 그 회차 꾸미기는 더 얻을 수 없습니다. 회차 사이에는 뽑을 수 없고, 뽑기권은 계속 모아 다음 회차에 씁니다.</li>
-      <li><b>뽑기권 얻는 곳</b>: <a href="#/world#tavern">선술집 의뢰</a> 매우 어려움 ${tk.requestVeryHard}장 · 지옥 ${tk.requestHell}장 · ${raidName('twilight_spire')} ${tk.twilight}장 · ${raidName('twilight_spire_hard')} ${tk.twilightHard}장 · ${raidName('twilight_spire_hell')} ${tk.twilightHell}장 · ${raidName('twilight_spire_doom')} ${tk.twilightDoom}장(클리어) · 필드 사냥 ${pct(G.huntChance)}(${oneIn(G.huntChance)}, 레이드·던전·봇 처치 제외)</li>
+      <li><b>뽑기권 얻는 곳</b>: <a href="#/world#tavern">선술집 의뢰</a> 매우 어려움 ${tk.requestVeryHard}장 · 지옥 ${tk.requestHell}장 · ${raidName('twilight_spire_hell')} ${tk.twilightHell}장 · ${raidName('twilight_spire_doom')} ${tk.twilightDoom}장(클리어) · 필드 사냥 ${pct(G.huntChance)}(${oneIn(G.huntChance)}, 레이드·던전·봇 처치 제외)</li>
     </ul>
     ${live.map((s) => `${seasonHead(s)}${seasonTable(s)}`).join('')}
     ${past.length ? `<details style="margin-top:12px"><summary>지난 회차 ${past.length}개</summary>${past.map((s) => `${seasonHead(s)}${seasonTable(s)}`).join('')}</details>` : ''}`;
@@ -708,7 +744,7 @@ function halloweenSection() {
     <p><b>${esc(h.name)}</b> <span class="chip">사탕 모으기 ${day(h.start)}~${day(h.end - 1)}</span> <span class="chip">교환 ~${day(h.claimUntil - 1)}</span> <span class="chip accent">${phase}</span></p>
     <ul class="plain small">
       <li>기간 안에 ${itemLink(h.candyId)}을 모아 메뉴(ESC) › <b>이벤트</b> › <b>할로윈</b> 탭의 교환소에서 보상으로 바꿉니다. 사탕은 귀속이고 팔 수 없습니다.</li>
-      <li>사탕 얻는 곳(사탕 모으기 기간에만): 필드 사냥 처치 ${pct(d.huntChance)}(레이드·던전·봇 처치 제외) · 채굴·낚시 ${pct(d.gatherChance)} · 레이드 클리어 ${d.raid}개 · 일일·보물·히든 던전 완주 ${d.dungeon}개 · 필드 보스 처치 ${d.worldBoss}개 · <a href="#/world#tavern">선술집 의뢰</a> 난이도별 ${d.tavern.join('·')}개. 가방이 가득이면 우편(사냥은 바닥)으로 옵니다.</li>
+      <li>사탕 얻는 곳(사탕 모으기 기간에만): 필드 사냥 처치 ${pct(d.huntChance)}(레이드·던전·봇 처치 제외) · 채굴·낚시 ${pct(d.gatherChance)} · 레이드 클리어 ${h.raidCandy[0]}~${h.raidCandy[1]}개(레이드마다 다름) · 일일·보물·히든 던전 완주 ${d.dungeon}개 · 필드 보스 처치 ${d.worldBoss}개 · <a href="#/world#tavern">선술집 의뢰</a> 난이도별 ${d.tavern.join('·')}개. 가방이 가득이면 우편(사냥은 바닥)으로 옵니다.</li>
       <li>교환 한도는 계정마다 셉니다. 아이템은 바꾼 캐릭터에 귀속되고, 가방이 모자라면 바꾸지 않습니다. 이미 가진 꾸미기·칭호는 바꿀 수 없습니다.</li>
       <li>보물은 <a href="#/growth#season">시즌 보물</a>과 같은 계정 공용·영구 효과입니다. 한 번 바꿀 때마다 1단계씩 올라 최고 단계까지 갑니다. 보물 지도 조각으로는 팔지 않습니다.</li>
     </ul>
@@ -732,18 +768,18 @@ function pageClasses() {
     </div>
     <h2>전직 흐름</h2>
     <div class="steps">
-      <span class="step"><b>견습</b> Lv1~${D.constants.advanceLevel - 1} · 직업 기본 스킬 4개</span>${icon('chevron-right')}
-      <span class="step"><b>1차 전직</b> Lv${D.constants.advanceLevel} · 섬의 촌장에게 갈래 선택(되돌릴 수 없음)</span>${icon('chevron-right')}
-      <span class="step"><b>각성</b> Lv${D.constants.awakenLevel} · 선택 없이 4번 스킬 강화</span>${icon('chevron-right')}
-      <span class="step"><b>2차 전직</b> Lv${D.constants.secondLevel} · 촌장에게 의식(갈래마다 정해진 상위 직업)</span>${icon('chevron-right')}
-      <span class="step"><b>3차 전직</b> Lv${D.constants.thirdLevel} · 촌장에게 의식, 1~5번 칸 3차 스킬 · 3차 기본 공격 · 직업 기믹</span>
+      <span class="step"><b>견습</b> ${levelRange(1, D.constants.advanceLevel - 1)} · 직업 기본 스킬 4개</span>${icon('chevron-right')}
+      <span class="step"><b>1차 전직</b> ${fmtLevel(D.constants.advanceLevel)} · 섬의 촌장에게 갈래 선택(되돌릴 수 없음)</span>${icon('chevron-right')}
+      <span class="step"><b>각성</b> ${fmtLevel(D.constants.awakenLevel)} · 선택 없이 4번 스킬 강화</span>${icon('chevron-right')}
+      <span class="step"><b>2차 전직</b> ${fmtLevel(D.constants.secondLevel)} · 촌장에게 의식(갈래마다 정해진 상위 직업)</span>${icon('chevron-right')}
+      <span class="step"><b>3차 전직</b> ${fmtLevel(D.constants.thirdLevel)} · 촌장에게 의식, 1~5번 칸 3차 스킬 · 3차 기본 공격 · 직업 기믹</span>
     </div>
     <p class="muted small" style="margin-top:10px">전직하면 2·3·4번 스킬이 갈래 전용 스킬로 바뀌고(공허술사·합주가·전투 시인처럼 1번 스킬까지 바뀌는 갈래도 있습니다) 패시브 능력치가 붙습니다. 2차 전직하면 1~4번 스킬이 모두 훨씬 강한 2차 스킬로 바뀌고 2차 패시브가 1차 패시브에 더해집니다. 3차 전직하면 1~4번 스킬이 모두 3차 스킬로 바뀌고 5번 칸에 궁극기가 생기며, 기본 공격이 갈래 전용 3차 기본 공격으로 바뀌고 걸음·주기·자동 사격으로 터지는 직업 기믹이 늘 켜집니다. 3차 패시브도 더해집니다. 궁극기 가운데 변신은 해골술사의 태고의 골신 하나뿐입니다(켜 둔 동안 거인이 되어 기본 공격이 훨씬 넓어지고 MP가 빠르게 닳습니다).</p>
     ${table(['직업', '갈래', '콘셉트', '패시브', '2차 전직', '2차 패시브', '3차 전직', '3차 패시브'], D.branches.map((b) => tr([esc(classOf(b.classId).name), `<a href="#/classes/${b.classId}#br-${b.id}" style="color:${esc(b.color)}">${esc(b.name)}</a>`, `<span class="small">${esc(b.concept)}</span>`, passiveText(b.passive), `<a href="#/classes/${b.classId}#br2-${b.id}" style="color:${esc(b.second.color)}">${esc(b.second.name)}</a>`, passiveText(b.second.passive), b.third ? `<a href="#/classes/${b.classId}#br3-${b.id}" style="color:${esc(b.third.color)}">${esc(b.third.name)}</a>` : '—', b.third ? passiveText(b.third.passive) : '—'])))}`;
 }
 function skillRow(s, compareTo) {
   if (!s) return '';
-  const chips = [`<span class="chip">Lv${s.unlockLevel} 해금</span>`, `<span class="chip">${icon('clock')}${s.cdSec}초</span>`, `<span class="chip">${icon('droplet')}MP ${s.mpCost}</span>`];
+  const chips = [`<span class="chip">${fmtLevel(s.unlockLevel)} 해금</span>`, `<span class="chip">${icon('clock')}${s.cdSec}초</span>`, `<span class="chip">${icon('droplet')}MP ${s.mpCost}</span>`];
   if (s.castSec) chips.push(`<span class="chip">캐스팅 ${s.castSec}초</span>`);
   if (s.toggle) chips.push(`<span class="chip accent">켜기/끄기</span>`, `<span class="chip">${icon('droplet')}지속 마나 ${s.toggle.mpPctPerSec}%/초</span>`);
   if (s.awaken) chips.push('<span class="chip accent">각성</span>');
@@ -752,6 +788,15 @@ function skillRow(s, compareTo) {
   const base = compareTo && compareTo.id !== s.id ? `<div class="muted small">기본: ${esc(compareTo.name)}</div>` : '';
   return `<div class="skill-row" id="sk-${esc(s.id)}">${skillIcon(s)}<div><b>${esc(s.name)}</b> <span class="slot" title="슬롯">${s.slot}</span>${base}<div class="meta">${chips.join('')}</div><div class="small">${esc(s.desc)}</div><ul>${s.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></div></div>`;
 }
+/** 가호(힐러 「치유의 가호」 · 바드 「선율의 가호」): 함께 잡으면 모두가 받는 경험치·강화서 드랍. 가호가 없는 직업은 빈 글 */
+function blessSection(k) {
+  const b = D.bless.classes.find((x) => x.id === k.id);
+  if (!b) return '';
+  const n = D.bless.classes.length;
+  return `<h2 id="bless">${esc(b.name)}</h2>
+    <p>살아 있는 ${esc(k.name)}가 처치에 함께하면 처치를 인정받은 사람 모두가 경험치 +${pct(D.bless.exp)}를 더 받고, 필드 몬스터의 ${itemLink(D.scrolls.id)} 드랍 확률이 ×${D.bless.scrollMul}가 됩니다(혼자 사냥해도, 파티가 아니어도 같습니다). 경험치는 <a href="#/growth#exp-bonus">다른 경험치 보너스</a>에 더합니다.</p>
+    <p class="muted small">가호는 직업마다 하나만 셉니다. 가호를 주는 직업은 ${D.bless.classes.map((x) => `${esc(classOf(x.id)?.name ?? x.id)}(<b>${esc(x.name)}</b>)`).join(' · ')}입니다. 모두 함께 있으면 경험치 +${pct(D.bless.exp * n)}, 강화서 드랍 ×${1 + (D.bless.scrollMul - 1) * n}이고, 같은 직업이 여럿이어도 그대로입니다. 쓰러진 사람은 세지 않습니다.</p>`;
+}
 function pageClass(id) {
   const k = classOf(id);
   if (!k) return notFound();
@@ -759,7 +804,7 @@ function pageClass(id) {
   if (id === D.alchemist.id) return pageAlchemist(k);
   const brs = D.branches.filter((b) => b.classId === id);
   const basicLine = k.basic.kind === 'melee' ? `근접 ${k.basic.arc}° · 사거리 ${k.basic.range}` : `투사체 사거리 ${k.basic.range}`;
-  const growthRows = k.growth.map((g) => tr([R(`Lv${g.level}`), R(`T${g.tier}`), R(fmt(g.atk)), R(fmt(g.maxHp)), R(fmt(g.maxMp))]));
+  const growthRows = k.growth.map((g) => tr([R(`${fmtLevel(g.level)}`), R(`T${g.tier}`), R(fmt(g.atk)), R(fmt(g.maxHp)), R(fmt(g.maxMp))]));
   return `
     ${crumb('#/classes', '직업 목록')}
     <div class="detail-head">${k.icon ? `<img class="ico lg" src="${esc(k.icon)}" alt="">` : ''}<div><h1 style="color:${esc(k.color)}">${esc(k.name)}</h1>
@@ -772,15 +817,17 @@ function pageClass(id) {
         ${k.skills.map((sid) => skillRow(M.skills.get(sid))).join('')}
       </div>
     </div>
-    ${k.id === 'necromancer' ? summonSection() : ''}${k.id === 'bard' ? songSection() : ''}
+    ${D.summons.list.some((s) => s.classId === k.id) ? summonSection(k) : ''}${k.id === 'bard' ? songSection() : ''}
+    ${blessSection(k)}
     <h2>전직 갈래</h2>
     <div class="tree">
-      <div class="tree-root card"><b>견습 ${esc(k.name)}</b><div class="muted small">Lv${D.constants.advanceLevel}에 하나 선택</div></div>
+      <div class="tree-root card"><b>견습 ${esc(k.name)}</b><div class="muted small">${fmtLevel(D.constants.advanceLevel)}에 하나 선택</div></div>
       <div class="tree-lines" aria-hidden="true"></div>
       <div>${brs.map((b) => `
         <div class="card branch" id="br-${b.id}" style="--c:${esc(b.color)}">
           <h3><span style="color:${esc(b.color)}">${esc(b.name)}</span> ${passiveText(b.passive)}</h3>
           <p class="muted small">${esc(b.concept)}</p>
+          ${traitRow(b)}
           ${[...(b.skill1 ? [b.skill1] : []), ...b.skills, b.awaken].map((sid) => { const s = M.skills.get(sid); return skillRow(s, M.skills.get(k.skills[s.slot - 1])); }).join('')}
         </div>
         ${secondCard(k, b)}${thirdCard(b)}`).join('')}</div>
@@ -790,13 +837,15 @@ function pageClass(id) {
 function pageBlacksmith(k) {
   const B = D.blacksmith;
   const top = B.ranks[B.ranks.length - 1];
-  const bodyRows = k.growth.map((g) => tr([R(`Lv${g.level}`), R(`T${g.tier}`), R(fmt(g.atk)), R(fmt(g.maxHp)), R(fmt(g.maxMp))]));
+  const bodyRows = k.growth.map((g) => tr([R(`${fmtLevel(g.level)}`), R(`T${g.tier}`), R(fmt(g.atk)), R(fmt(g.maxHp)), R(fmt(g.maxMp))]));
   const rankRows = B.ranks.map((r) => tr([`<b>${esc(r.name)}</b>`, R(fmt(r.score)), esc(r.spec), R(`${r.lines}줄`), r.band, R(`${r.cost}%`), R(`×${r.reqMul}`), R(`${r.augs}개`), R(`${r.odds.silver}% · ${r.odds.gold}% · ${r.odds.prism}%`)]));
   const optRows = B.options.map((o) => tr([`<b>${esc(o.name)}</b>`, ...o.bands.map((b) => R(`${b.min}~${b.max}${o.unit}`)), `<span class="small">${o.slots.map((s) => KIND[s]).join(' · ')}</span>`]));
   const C = B.craft;
   const itemLink = (id) => `<a href="#/items/${id}">${esc(M.items.get(id)?.name ?? id)}</a>`;
   const lineRows = C.lines.map((l) => tr([itemLink(l.itemId), R(fmt(l.qty)), l.keep ? '남음' : '사라짐']));
   const weaponRows = C.weapons.map((w) => tr([`<b>${esc(classOf(w.cls)?.name ?? w.cls)}</b>`, itemLink(w.outId), R(fmt(w.atk)), R(`${fmt(w.stormAtk)}<div class="muted small">${itemLink(w.stormId)}</div>`)]));
+  const T = B.target;
+  const targetRows = Object.keys(KIND).filter((s) => T.rows[s]).map((s) => tr([`<b>${KIND[s]}</b>`, R(`${T.rows[s].pity}회`), R(fmt(T.rows[s].gold)), R(`${fmt(T.rows[s].scrolls)}장`), R(`${fmt(T.rows[s].matQty)}개`)]));
   return `
     ${crumb('#/classes', '직업 목록')}
     <div class="detail-head">${k.icon ? `<img class="ico lg" src="${esc(k.icon)}" alt="">` : ''}<div><h1 style="color:${esc(k.color)}">${esc(k.name)}</h1>
@@ -817,8 +866,11 @@ function pageBlacksmith(k) {
     <p class="muted small">장비 7칸 어디든 무작위 옵션을 1줄~랭크 최대 줄 수만큼 붙이고 각인을 남깁니다. 실패는 없고 강화·각성과는 따로입니다. 한 장비에 같은 옵션은 겹치지 않습니다. 이미 옵션이 있는 장비는 새 결과와 비교해 유지·교체를 고릅니다. 비용은 장비 순위 × ${fmt(B.cost.goldPerRank)} 베리, 강화서 ${B.cost.scrolls}장, 그 티어 지역 재료 ${B.cost.matQty}개에 위 표의 랭크별 비용 비율을 곱합니다(강화서·재료는 올림). ${esc(top.name)}는 ${esc(top.spec)} 장비에서 ${B.masterworkPct}% 확률로 줄 수·값이 모두 최대인 걸작 제련이 되고 서버 전체에 알려집니다. 공격 속도는 유물과 합쳐 ${B.fxCap.aspdPct}%, 재사용 대기 감소는 ${B.fxCap.cdrPct}%까지입니다.</p>
     ${table(['옵션', ...['하', '중', '상'].map((t) => ({ t: `값 ${t}`, c: 'r' })), '붙는 장비'], optRows)}
     <p class="muted small" style="margin-top:8px">제련 의뢰: 1:1 거래 거리 안에서 의뢰인이 장비 하나를 골라 신청하면, 대장장이가 회당 수고비와 최대 횟수를 먼저 제시하고 의뢰인이 받아들여야 시작됩니다. 신청 창과 제시 카드에서 그 대장장이가 붙일 수 있는 옵션과 값의 최소~최대를 볼 수 있습니다. 제련비·강화서·재료는 대장장이가 내고(한 번 할 만큼은 있어야 제시할 수 있습니다), 의뢰인은 실제로 제련한 횟수만큼 수고비만 냅니다(수고비에는 거래 수수료가 붙습니다). 장비는 의뢰인 가방에 잠긴 채로 남습니다. 의뢰가 시작되면 의뢰인과 대장장이가 같은 제련 창(의뢰인은 보기만)과 오른쪽 1:1 채팅을 씁니다. 횟수를 다 쓰면 장비 잠금이 풀리고, 어느 쪽이든 창을 닫을 때 의뢰가 끝나며 상대에게 알림이 갑니다. 대장장이가 한 의뢰를 시작하면 그 대장장이를 기다리던 다른 신청은 닫히고 알림이 갑니다. 제련한 장비는 거래소에 올릴 수 있고 옵션이 툴팁·살펴보기·매물에 보입니다.</p>
+    <h3 id="refine-target">목표 제련</h3>
+    <p class="muted small">T${T.minTier} 이상 장비는 붙일 옵션을 최대 ${T.maxKeys}개 골라 제련할 수 있습니다. 굴림은 일반 제련과 같고, 고른 옵션이 모두 그 랭크 값 구간의 아래에서 ${Math.round(T.quality * 100)}% 지점 이상으로 붙으면 목표 달성입니다. 같은 장비·같은 목표로 실패한 횟수를 세어 부위별 확정 회차째 시도는 반드시 달성되고, 달성하거나 목표를 바꾸면 처음부터 셉니다. 비용은 일반 제련 대신 아래 표(${esc(top.name)} 기준)에 랭크별 비용 비율을 곱합니다(강화서·재료는 올림).</p>
+    ${table(['부위', { t: '확정 회차', c: 'r' }, { t: '1회 베리', c: 'r' }, { t: '강화서', c: 'r' }, { t: itemLink(T.mat), c: 'r' }], targetRows)}
     <h2 id="craft">명장 제작</h2>
-    <p class="muted small">노을마을 대장장이 NPC의 「명장 제작」에서 만들 무기의 직업을 고르고, 레이드 보스 재료 9종과 강화서·광석·베리를 들여 「명장의 무기」를 벼립니다. 성공 확률은 ${C.rate}%이고, 성공하면 늘 유니크 등급이 나옵니다. 실패하면 보스 재료는 그대로 남고 강화서·광석·베리만 사라집니다. 성공하든 실패하든 숙련도가 ${C.score} 오릅니다. 이름은 「명장 대장장이 이름의 무기 종류」가 됩니다(예: 「명장 철수의 대검」). 공격력은 같은 직업 폭풍신 무기 유니크의 ${Math.round(C.atkPct * 100)}%이고, 다시 강화·제련할 수 있으며 귀속되지 않습니다. 초월할 때는 같은 직업 폭풍신 무기와 같은 무기로 칩니다.</p>
+    <p class="muted small">노을마을 대장장이 NPC의 「명장 제작」에서 만들 무기의 직업을 고르고, 레이드 보스 재료 ${C.lines.filter((l) => l.keep).length}종과 강화서·광석·베리를 들여 「명장의 무기」를 벼립니다. 성공 확률은 ${C.rate}%이고, 성공하면 늘 유니크 등급이 나옵니다. 실패하면 보스 재료는 그대로 남고 강화서·광석·베리만 사라집니다. 성공하든 실패하든 숙련도가 ${C.score} 오릅니다. 이름은 「명장 대장장이 이름의 무기 종류」가 됩니다(예: 「명장 철수의 대검」). 공격력은 같은 직업 폭풍신 무기 유니크의 ${Math.round(C.atkPct * 100)}%이고, 다시 강화·제련할 수 있으며 귀속되지 않습니다. 초월할 때는 같은 직업 폭풍신 무기와 같은 무기로 칩니다.</p>
     <p class="muted small">보스 재료는 각 레이드를 클리어할 때 한 사람마다 ${pct(C.drop)} 확률로 1개 떨어지고(핫타임·드랍 이벤트 배율 없음) 귀속되지 않습니다. 예전 「무기 제작」으로 만든 무기(「철수의 대검」 등)는 그대로 쓸 수 있습니다.</p>
     ${table(['재료', { t: '개수', c: 'r' }, '실패하면'], [...lineRows, tr(['베리', R(fmt(C.gold)), '사라짐'])])}
     <h3>직업별 명장 무기(유니크 +0)</h3>
@@ -833,7 +885,7 @@ function pageBlacksmith(k) {
 /** 히든 직업 연금술사: 레벨 대신 숙련도, 플라스크 하나. 되는 방법은 싣지 않는다 */
 function pageAlchemist(k) {
   const A = D.alchemist;
-  const bodyRows = k.growth.map((g) => tr([R(`Lv${g.level}`), R(`T${g.tier}`), R(fmt(g.atk)), R(fmt(g.maxHp)), R(fmt(g.maxMp))]));
+  const bodyRows = k.growth.map((g) => tr([R(`${fmtLevel(g.level)}`), R(`T${g.tier}`), R(fmt(g.atk)), R(fmt(g.maxHp)), R(fmt(g.maxMp))]));
   const rankRows = A.ranks.map((r) => tr([`<b>${esc(r.name)}</b>`, R(fmt(r.score))]));
   return `
     ${crumb('#/classes', '직업 목록')}
@@ -859,11 +911,12 @@ function pageAlchemist(k) {
       return tr([itemLink(r.id), `<span class="small">${fx}</span>`, esc(A.ranks[r.rank].name), `<span class="small">${r.inputs.map((x) => `${itemLink(x.itemId)} ${fmt(x.qty)}`).join(' · ')}</span>`, R(fmt(r.gold)), R(fmt(r.score)), ...r.rates.map((p) => R(p ? `${p}%` : '—'))]);
     }), { scroll: true })}`;
 }
-/** 네크로맨서: 소환수 표와 공통 규칙 */
-function summonSection() {
+/** 소환수를 부리는 직업(네크로맨서·사냥꾼): 그 직업 소환수 표와 공통 규칙 */
+function summonSection(k) {
   const S = D.summons;
   const atk = (a) => `${a.kind === 'melee' ? `근접 ${a.arc === 360 ? '전방위' : `${a.arc}°`}` : `투사체${a.aoeR ? ` · 착탄 반경 ${a.aoeR} 폭발` : ''}`} · 사거리 ${a.range} · ${a.cdSec}초마다 · 계수 ${Math.round(a.coef * 100)}%`;
-  const rows = S.list.map((s) => tr([
+  const empowers = S.empowers.filter((e) => e.classId === k.id);
+  const rows = S.list.filter((s) => s.classId === k.id).map((s) => tr([
     `<b>${esc(s.name)}</b>`, `<span class="small">${atk(s.attack)}</span>`, R(`${s.hpPct}%`), R(`${s.lifeSec}초`),
     s.taunt ? `<span class="small">${s.taunt.everySec}초마다 반경 ${s.taunt.r} 적 ${s.taunt.sec}초 도발</span>` : '<span class="muted small">-</span>',
     `<span class="small">${s.callers.map((c) => `<a href="#/skills/${c.id}">${esc(c.name)}</a> ${c.n}기 <span class="muted">(${esc(c.stage)})</span>`).join('<br>')}</span>`,
@@ -871,10 +924,10 @@ function summonSection() {
   return `
     <h2 id="summons">소환수</h2>
     <div class="card">
-      <p class="muted small">소환수의 공격 한 번은 주인 마법 공격력 × 계수, 최대 HP는 주인 최대 HP × 비율입니다. 피해식과 치명타는 주인과 같습니다.</p>
+      <p class="muted small">소환수의 공격 한 번은 주인 ${DMG[k.dmgType]} 공격력 × 계수, 최대 HP는 주인 최대 HP × 비율입니다. 피해식과 치명타는 주인과 같습니다.</p>
       ${table(['소환수', '공격', { t: '최대 HP(주인 HP 대비)', c: 'r' }, { t: '유지 시간', c: 'r' }, '도발', '부르는 스킬'], rows)}
       <ul class="small" style="margin-top:10px">
-        <li>한 사람이 부릴 수 있는 소환수는 <b>최대 ${S.max}기</b>입니다. 아홉 번째를 부르면 가장 오래된 소환수가 무너지고 새 소환수로 바뀝니다.</li>
+        <li>한 사람이 부릴 수 있는 소환수는 <b>최대 ${S.max}기</b>입니다. ${S.max + 1}번째를 부르면 가장 오래된 소환수가 무너지고 새 소환수로 바뀝니다.</li>
         <li>주인이 쓰러지거나 다른 섬으로 옮기거나 접속을 끊으면 소환수가 모두 사라집니다. 유지 시간이 끝나거나 HP가 다해도 사라집니다.</li>
         <li>소환수가 준 피해와 처치, 경험치·드랍·퀘스트·레이드 지분은 모두 <b>주인에게</b> 갑니다.</li>
         <li>주인에게서 ${S.leash} 넘게 떨어지면 주인 곁으로 순간이동하고, 주인 반경 ${S.aggroR} 안의 적만 노립니다.</li>
@@ -882,7 +935,7 @@ function summonSection() {
         <li>일반 몬스터는 도발을 당했을 때만 소환수를 노립니다. 보스는 도발이 통하지 않지만 광역 공격과 투사체에는 소환수도 맞습니다.</li>
         <li>소환수는 버프·디버프를 받지 않습니다.</li>
       </ul>
-      ${S.empowers.length ? `<h3 style="margin-top:14px">소환수 강화</h3>${S.empowers.map((e) => `<div class="small"><a href="#/skills/${e.id}"><b>${esc(e.name)}</b></a> <span class="muted">(${esc(e.stage)})</span> — ${e.lines.map(esc).join(' · ')}</div>`).join('')}` : ''}
+      ${empowers.length ? `<h3 style="margin-top:14px">소환수 강화</h3>${empowers.map((e) => `<div class="small"><a href="#/skills/${e.id}"><b>${esc(e.name)}</b></a> <span class="muted">(${esc(e.stage)})</span> — ${e.lines.map(esc).join(' · ')}</div>`).join('')}` : ''}
     </div>`;
 }
 /** 바드: 노래 표와 겹침 규칙·궁극기 */
@@ -904,11 +957,15 @@ function songSection() {
     <h3 style="margin-top:14px">궁극기</h3>
     <div class="card">${ult}</div>`;
 }
+/** 갈래 특색(1차부터 늘 켜짐) 한 줄 — 없는 갈래는 빈 문자열 */
+function traitRow(b) {
+  return b.traitName ? `<div class="skill-row"><span class="ico ph">${icon('sparkles')}</span><div><b>${esc(b.traitName)}</b><div class="meta"><span class="chip accent">갈래 특색 · 늘 켜짐</span></div><div class="small">${esc(b.traitDesc)}</div></div></div>` : '';
+}
 /** 2차 전직 카드: 이름·콘셉트·추가 패시브·스킬 4개(이전 단계 스킬과 비교) */
 function secondCard(k, b) {
   const before = skillsFor(k, b, true);
   return `<div class="card branch" id="br2-${b.id}" style="--c:${esc(b.second.color)}">
-    <h3><span class="muted small">Lv${D.constants.secondLevel} 2차</span> <span style="color:${esc(b.second.color)}">${esc(b.second.name)}</span> ${passiveText(b.second.passive)}</h3>
+    <h3><span class="muted small">${fmtLevel(D.constants.secondLevel)} 2차</span> <span style="color:${esc(b.second.color)}">${esc(b.second.name)}</span> ${passiveText(b.second.passive)}</h3>
     <p class="muted small">${esc(b.second.concept)}</p>
     ${b.second.skills.map((sid, i) => skillRow(M.skills.get(sid), M.skills.get(before[i]))).join('')}
   </div>`;
@@ -918,7 +975,7 @@ function thirdCard(b) {
   if (!b.third) return '';
   const t = b.third;
   return `<div class="card branch" id="br3-${b.id}" style="--c:${esc(t.color)}">
-    <h3><span class="muted small">Lv${D.constants.thirdLevel} 3차</span> <span style="color:${esc(t.color)}">${esc(t.name)}</span> ${passiveText(t.passive)}</h3>
+    <h3><span class="muted small">${fmtLevel(D.constants.thirdLevel)} 3차</span> <span style="color:${esc(t.color)}">${esc(t.name)}</span> ${passiveText(t.passive)}</h3>
     <p class="muted small">${esc(t.concept)}</p>
     ${t.skills.map((sid, i) => skillRow(M.skills.get(sid), M.skills.get(b.second.skills[i]))).join('')}
     ${skillRow(M.skills.get(t.ult))}
@@ -939,7 +996,7 @@ function pageSkills(focusId) {
     <div class="filters"><div class="seg" role="group" aria-label="직업">${D.classes.map((c) => `<button type="button" data-cls="${c.id}" aria-pressed="${c.id === k.id}">${esc(c.name)}</button>`).join('')}</div></div>
     <div class="grid g2">
       <div class="card"><h3>견습 (${esc(k.name)})</h3>${k.skills.map((sid) => skillRow(M.skills.get(sid))).join('')}</div>
-      ${brs.map((b) => `<div class="card branch" style="--c:${esc(b.color)}"><h3><a href="#/classes/${k.id}#br-${b.id}" style="color:${esc(b.color)}">${esc(b.name)}</a> ${passiveText(b.passive)}</h3>${[...(b.skill1 ? [b.skill1] : []), ...b.skills, b.awaken].map((sid) => { const s = M.skills.get(sid); return skillRow(s, M.skills.get(k.skills[s.slot - 1])); }).join('')}</div>${secondCard(k, b)}${thirdCard(b)}`).join('')}
+      ${brs.map((b) => `<div class="card branch" style="--c:${esc(b.color)}"><h3><a href="#/classes/${k.id}#br-${b.id}" style="color:${esc(b.color)}">${esc(b.name)}</a> ${passiveText(b.passive)}</h3>${traitRow(b)}${[...(b.skill1 ? [b.skill1] : []), ...b.skills, b.awaken].map((sid) => { const s = M.skills.get(sid); return skillRow(s, M.skills.get(k.skills[s.slot - 1])); }).join('')}</div>${secondCard(k, b)}${thirdCard(b)}`).join('')}
     </div>`;
   return html;
 }
@@ -958,11 +1015,12 @@ function bindSkills(focusId) {
 }
 
 // ── 페이지: 아이템 ──
-const ITEM_GROUPS = { all: ['전체', null], weapon: ['무기', ['weapon']], armor: ['방어구', ['armor', 'helmet', 'gloves', 'boots']], acc: ['장신구', ['accessory', 'ring']], use: ['소모품', ['potion', 'mp_potion', 'scroll', 'boost', 'box', 'ticket', 'food']], mat: ['재료', ['material']] };
+const ITEM_GROUPS = { all: ['전체', null], weapon: ['무기', ['weapon']], armor: ['방어구', ['armor', 'helmet', 'gloves', 'boots']], acc: ['장신구', ['accessory', 'ring']], col: ['수집품', ['collectible']], use: ['소모품', ['potion', 'mp_potion', 'scroll', 'boost', 'box', 'ticket', 'food']], mat: ['재료', ['material']], rune: ['룬', ['rune']] };
 const itemState = { group: 'all', rarity: 'all', cls: 'all', q: '', sort: 'default', src: 'all' };
 /** 얻는 곳 한 줄 요약(도감 목록 칸). 레이드 출처는 무한의 던전·레이드를 가른다 */
 const SRC_LABEL = { shop: '상점', mob: '몬스터', rare: '등급 드랍', chest: '보물상자', worldBoss: '필드 보스', quest: '퀘스트', questDrop: '퀘스트 수집', premium: '고급 상자', gemShop: '젬 상점', legacy: '옛 장비', grant: '운영자 지급', cash: '현금 상점', guildRank: '길드 랭킹', craft: '대장장이 제작', alchemy: '연금술사 제조', life: '생활', levelMail: '레벨 달성' };
 function srcLabel(s) {
+  if (s.type === 'sunset') return { hills: '노을 언덕', lanes: '뱃길', explore: '탐험 던전' }[s.page];
   if (s.type === 'raid') return s.raid === D.infinite.id ? '무한의 던전' : M.dungeons.has(s.raid) ? '일일 던전' : s.raid === D.dungeons.hidden.id ? '히든 던전' : '레이드';
   return SRC_LABEL[s.type] ?? s.type;
 }
@@ -994,7 +1052,7 @@ function renderItemList() {
   const rows = list.map((it) => {
     const st = [it.atk && `공격 ${it.atk}`, it.hp && `HP ${it.hp}`, it.allStat && `올스탯 ${it.allStat}`, it.heal && `HP 회복 ${it.heal}`, it.mp && `MP 회복 ${it.mp}`, it.healPct && `HP 회복 ${it.healPct}%`, it.mpPct && `MP 회복 ${it.mpPct}%`].filter(Boolean).join(' · ');
     const where = [...new Set(it.sources.map(srcLabel))];
-    return tr([itemLink(it.id), KIND[it.kind], `<span class="rar-${it.rarity}">${rarName(it.rarity)}</span>`, R(it.reqLevel ? `Lv${it.reqLevel}` : '—'), it.classId ? esc(classOf(it.classId).name) : '<span class="muted">공용</span>', `<span class="small">${st || '—'}</span>`, `<span class="small${obtainable(it) ? '' : ' muted'}">${where.length ? where.slice(0, 3).map(esc).join(' · ') + (where.length > 3 ? ` <span class="muted">외 ${where.length - 3}곳</span>` : '') : '—'}</span>`, R(it.price ? fmt(it.price) : '—')]);
+    return tr([itemLink(it.id), KIND[it.kind], `<span class="rar-${it.rarity}">${rarName(it.rarity)}</span>`, R(it.reqLevel ? `${fmtLevel(it.reqLevel)}` : '—'), it.classId ? esc(classOf(it.classId).name) : '<span class="muted">공용</span>', `<span class="small">${st || '—'}</span>`, `<span class="small${obtainable(it) ? '' : ' muted'}">${where.length ? where.slice(0, 3).map(esc).join(' · ') + (where.length > 3 ? ` <span class="muted">외 ${where.length - 3}곳</span>` : '') : '—'}</span>`, R(it.price ? fmt(it.price) : '—')]);
   });
   document.getElementById('item-list').innerHTML = list.length ? table(['이름', '종류', '등급', { t: '착용', c: 'r' }, '직업', '능력치', '얻는 곳', { t: '가격', c: 'r' }], rows) : '<div class="empty-state">조건에 맞는 아이템이 없습니다.</div>';
 }
@@ -1017,8 +1075,8 @@ function sourceBlock(it) {
   if (shop.length) out.push(`<div class="card"><h3>${icon('coins', 'i')} 상점</h3><p>${shop.map((s) => islandLink(s.island)).join(', ')} 상인 · ${fmt(it.price)} 베리</p></div>`);
   const mob = by('mob').sort((a, b) => b.chance - a.chance);
   if (mob.length) {
-    const grades = [...new Set(mob.map((s) => s.grades).filter(Boolean))].map((k) => `${k === 'fieldBoss' ? '섬 보스' : '필드 몬스터'} ${esc(D.constants.grades[`${k}Text`])}`);
-    out.push(`<div class="card"><h3>몬스터 드랍</h3>${table(['몬스터', { t: '확률', c: 'r' }, { t: '개수', c: 'r' }], mob.map((s) => tr([mobLink(s.mob), R(pct(s.chance)), R(s.qty ? `${s.qty[0]}~${s.qty[1]}` : 1)])), { scroll: mob.length > 10 })}${grades.length ? `<p class="muted small" style="margin:8px 0 0">떨어질 때 등급을 굴립니다: ${grades.join(' / ')}</p>` : ''}</div>`);
+    const hasGrades = mob.some(s => s.grades);
+    out.push(`<div class="card"><h3>몬스터 드랍</h3>${table(['몬스터', { t: '확률', c: 'r' }, { t: '개수', c: 'r' }], mob.map((s) => tr([mobLink(s.mob), R(pct(s.chance)), R(s.qty ? `${s.qty[0]}~${s.qty[1]}` : 1)])), { scroll: mob.length > 10 })}${hasGrades ? '<p class="muted small">몬스터 이름을 누르면 획득 후 등급별 확률을 볼 수 있습니다.</p>' : ''}</div>`);
   }
   const chest = by('chest');
   if (chest.length) out.push(`<div class="card"><h3>보물상자</h3>${table(['섬', { t: '확률', c: 'r' }], chest.map((s) => tr([islandLink(s.island), R(`${pct(s.chance)}${s.qty ? ` · ${s.qty[0]}~${s.qty[1]}개` : ''}`)])))}</div>`);
@@ -1044,7 +1102,12 @@ function sourceBlock(it) {
   const levelMail = by('levelMail');
   if (levelMail.length) out.push(`<div class="card"><h3><a href="#/growth#ego">레벨 달성 우편</a></h3><ul class="plain">${levelMail.map((s) => `<li>${esc(s.note)}</li>`).join('')}</ul></div>`);
   const life = by('life');
-  if (life.length) out.push(`<div class="card"><h3><a href="#/world#life">생활 (${esc(D.life.islands.village)} 동쪽)</a></h3><ul class="plain">${life.map((s) => `<li>${esc(s.note)}</li>`).join('')}</ul></div>`);
+  if (life.length) out.push(`<div class="card"><h3><a href="#/world#life">생활${D.hills ? '' : ` (${esc(D.life.islands.village)} 동쪽)`}</a></h3><ul class="plain">${life.map((s) => `<li>${esc(s.note)}</li>`).join('')}</ul></div>`);
+  const SUNSET_SRC = { hills: ['#/hills', '노을 언덕'], lanes: ['#/lanes', '뱃길'], explore: ['#/explore', '탐험 던전'] };
+  for (const [page, [href, label]] of Object.entries(SUNSET_SRC)) {
+    const list = it.sources.filter((s) => s.type === 'sunset' && s.page === page);
+    if (list.length) out.push(`<div class="card"><h3><a href="${href}">${label}</a></h3><ul class="plain">${list.map((s) => `<li>${esc(s.note)}</li>`).join('')}</ul></div>`);
+  }
   const alchemy = by('alchemy');
   if (alchemy.length) out.push(`<div class="card"><h3><a href="#/classes/${D.alchemist.id}#brew">연금술사 물약 제조</a></h3><ul class="plain">${alchemy.map((s) => `<li>${esc(s.note)}</li>`).join('')}</ul><p class="muted small" style="margin:8px 0 0">잡화상에서 연금술사만 빚습니다. 상점에서는 팔지 않습니다.</p></div>`);
   const craft = by('craft');
@@ -1065,26 +1128,29 @@ function pageItem(id) {
   if (tier) chips.push(`<span class="chip">T${tier.tier} ${esc(tier.set)}</span>`);
   else if (it.raidTier) chips.push(`<span class="chip" title="착용 레벨 티어보다 강한 레이드 세트">${esc(it.raidTier)}</span>`);
   if (equip && it.rank !== null) chips.push(`<span class="chip">장비 순위 ${it.rank}</span>`);
-  if (it.reqLevel) chips.push(`<span class="chip">착용 Lv${it.reqLevel}</span>`);
+  if (it.reqLevel) chips.push(`<span class="chip">착용 ${fmtLevel(it.reqLevel)}</span>`);
   chips.push(`<span class="chip">${it.classId ? `${esc(classOf(it.classId).name)} 전용` : '공용'}</span>`);
   if (it.bound) chips.push(it.noSell ? '<span class="chip accent">귀속 · 거래·판매 불가(버리기·계정 창고 가능)</span>' : it.disposable ? '<span class="chip accent">귀속 · 거래 불가(판매·버리기 가능)</span>' : '<span class="chip accent">귀속</span>');
   const stats = [['공격력', it.atk], ['HP', it.hp], ['올스탯', it.allStat], ['HP 회복', it.heal || (it.healPct && `최대의 ${it.healPct}%`)], ['MP 회복', it.mp || (it.mpPct && `최대의 ${it.mpPct}%`)], ['구매가', it.price && fmt(it.price)], ['판매가', it.sell && fmt(it.sell)]].filter(([, v]) => v);
   let enh = '';
   if (equip) {
     const keys = [['atk', '공격력'], ['hp', 'HP']].filter(([k]) => it[k]);
+    const cost = D.enhance.byGrade.find((g) => g.id === it.rarity) ?? D.enhance.byGrade.find((g) => g.id === 'common');
+    const extra = [...cost.steps, cost.awaken].map((row) => costText(row.extra));
+    const hasExtra = extra.some(Boolean);
     const rows = Array.from({ length: c.enhanceMax + 2 }, (_, lv) => {
       const g = gearStats(it, lv);
-      return tr([R(lv > c.enhanceMax ? '<span style="color:var(--bad)">각성</span>' : `+${lv}`), ...keys.map(([k]) => R(fmt(g[k]))), R(lv < c.enhanceMax ? `${D.enhance[lv].rate}%` : lv === c.enhanceMax ? `각성 ${D.awaken.rate}% (실패마다 +${D.awaken.step}%)` : '—'), R(lv < c.enhanceMax ? `${fmt(Math.round(D.enhance[lv].goldPerRank * it.rank))} 베리 + 강화서 ${D.enhance[lv].scrolls}장` : lv === c.enhanceMax ? `${fmt(D.awaken.tiers[0].gold * it.rank)} 베리 + 강화서 ${D.scrolls.awaken}장` : '—')]);
+      return tr([R(lv > c.enhanceMax ? '<span style="color:var(--bad)">각성</span>' : `+${lv}`), ...keys.map(([k]) => R(fmt(g[k]))), R(lv < c.enhanceMax ? `${D.enhance.steps[lv].rate}%` : lv === c.enhanceMax ? `각성 ${D.awaken.rate}% (실패마다 +${D.awaken.step}%)` : '—'), R(lv < c.enhanceMax ? `${fmt(cost.steps[lv].gold)} 베리 + 강화서 ${cost.steps[lv].scrolls}장` : lv === c.enhanceMax ? `${fmt(cost.awaken.gold)} 베리 + 강화서 ${cost.awaken.scrolls}장` : '—'), ...(hasExtra ? [extra[lv] || '—'] : [])]);
     });
-    const gradeIds = c.grades.list.map((x) => x.id);
-    const gradeRows = it.mul ? c.grades.list.filter((r) => gradeIds.indexOf(r.id) <= gradeIds.indexOf(it.maxGrade)).map((r) => { const g = gearStats(it, 0, r.id); return tr([`<span class="rar-${r.id}">${esc(r.name)}</span>`, R(`×${it.mul[r.id]}`), ...keys.map(([k]) => R(fmt(g[k])))]); }) : [];
-    const gradeTable = gradeRows.length ? `<h3>등급별 수치 (+0)</h3>${table(['등급', { t: '배율', c: 'r' }, ...keys.map(([, n]) => ({ t: n, c: 'r' }))], gradeRows)}<p class="muted small">이 장비는 ${esc(rarName(it.maxGrade))} 등급까지 합성할 수 있습니다. 같은 장비·같은 등급 세 개를 대장장이에게서 <a href="#/growth#merge">합성</a>하면 한 등급 위가 됩니다.</p>` : '';
-    enh = `<h2>강화 수치</h2><p class="muted small">${rarName(it.rarity)} 등급 기준(×${it.mul?.[it.rarity] ?? c.rarityMul[it.rarity]}). 단계당 +${pct(c.enhanceBonusPer[it.kind])}, 각성은 +${c.enhanceMax} 배율의 ×${D.awaken.mul}. 비용·성공률은 그 단계에서 다음 단계로 올릴 때 값입니다(장비 순위 ${it.rank} 기준).</p>${table([{ t: '단계', c: 'r' }, ...keys.map(([, n]) => ({ t: n, c: 'r' })), { t: '다음 성공률', c: 'r' }, { t: '비용', c: 'r' }], rows)}${gradeTable}`;
+    const gradeRows = it.bases && it.maxGrade ? c.grades.list.map((r) => { const g = gearStats(it, 0, r.id); return tr([`<span class="rar-${r.id}">${esc(r.name)}</span>`, ...keys.map(([k]) => R(fmt(g[k])))]); }) : [];
+    const gradeTable = gradeRows.length ? `<h3>등급별 수치 (+0)</h3>${table(['등급', ...keys.map(([, n]) => ({ t: n, c: 'r' }))], gradeRows)}<p class="muted small">이 장비는 ${esc(rarName(it.maxGrade))} 등급까지 합성할 수 있습니다. 같은 장비·같은 등급 세 개를 대장장이에게서 <a href="#/growth#merge">합성</a>하면 한 등급 위가 됩니다.</p>` : '';
+    enh = `<h2>강화 수치</h2><p class="muted small">${rarName(it.rarity)} 등급 기준. 단계별 배율은 <a href="#/damage">데미지 공식</a> 표, 각성은 ×${c.enhanceMul[c.enhanceMax + 1]}. 비용·성공률은 그 단계에서 다음 단계로 올릴 때 값입니다.</p>${table([{ t: '단계', c: 'r' }, ...keys.map(([, n]) => ({ t: n, c: 'r' })), { t: '다음 성공률', c: 'r' }, { t: '비용', c: 'r' }, ...(hasExtra ? ['추가 비용'] : [])], rows)}${gradeTable}`;
   }
   return `
     ${crumb('#/items', '아이템 도감')}
     <div class="detail-head">${itemIcon(it, 'lg')}<div><h1 class="rar-${it.rarity}">${esc(it.name)}</h1><div class="chips">${chips.join('')}</div></div></div>
     <p>${esc(it.desc)}</p>
+    ${it.priorWeapon ? `<p>새로 받은 무기는 ${fmtLevel(it.reqLevel)}부터 착용합니다. 예전에 받은 같은 이름의 무기는 착용 ${fmtLevel(it.priorWeapon.reqLevel)}이고, ${esc(rarName(it.rarity))} +0 공격력은 ${fmt(it.priorWeapon.atk)}입니다.</p>` : ''}
     ${it.namesake ? `<p class="muted small" style="margin-top:-8px;text-align:right">— ${esc(it.namesake)}</p>` : ''}
     ${stats.length ? `<dl class="stats">${stats.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
     <h2>얻는 곳</h2>
@@ -1095,7 +1161,7 @@ function pageItem(id) {
 // ── 페이지: 몬스터 ──
 const mobState = { island: 'all', kind: 'all', q: '' };
 function pageMobs() {
-  const places = [...D.islands.map((i) => [i.id, i.name]), ...D.raids.map((r) => [r.id, r.name]), ...D.worldBosses.map((w) => [w.islandId, w.name])];
+  const places = [...D.islands.map((i) => [i.id, i.name]), ...D.raids.map((r) => [r.id, r.name]), ...D.worldBosses.map((w) => [w.islandId, w.name]), ...xdList().map((d) => [`xd:${d.id}`, d.name])];
   return `
     ${head('몬스터 도감', `몬스터 ${D.mobs.length}종`)}
     <div class="filters">
@@ -1107,9 +1173,10 @@ function pageMobs() {
     <div id="mob-list"></div>`;
 }
 function renderMobList() {
-  const list = D.mobs.filter((m) => (mobState.island === 'all' || m.islands.includes(mobState.island)) && (mobState.kind === 'all' || m.kind === mobState.kind) && nameMatches(m.name, mobState.q)).sort((a, b) => a.level - b.level);
+  const inPlace = (m) => mobState.island === 'all' || m.islands.includes(mobState.island) || (m.explore && mobState.island === `xd:${m.explore}`);
+  const list = D.mobs.filter((m) => inPlace(m) && (mobState.kind === 'all' || m.kind === mobState.kind) && nameMatches(m.name, mobState.q)).sort((a, b) => a.level - b.level);
   document.getElementById('mob-count').textContent = `${list.length}종`;
-  document.getElementById('mob-list').innerHTML = table(['이름', '종류', { t: 'HP', c: 'r' }, { t: '공격력', c: 'r' }, { t: '경험치', c: 'r' }, '지역', '선공'], list.map((m) => tr([mobLink(m.id), MOB_KIND[m.kind], R(fmt(m.hp)), R(fmt(m.atk)), R(fmt(m.exp)), m.islands.map(islandLink).join(', '), m.aggro === 'aggressive' ? '<span style="color:var(--bad)">선공</span>' : '<span class="muted">비선공</span>'])));
+  document.getElementById('mob-list').innerHTML = table(['이름', '종류', { t: 'HP', c: 'r' }, { t: '공격력', c: 'r' }, { t: '경험치', c: 'r' }, '지역', '선공'], list.map((m) => tr([mobLink(m.id), mobKind(m), R(fmt(m.hp)), R(fmt(m.atk)), R(fmt(m.exp)), [...m.islands.map(islandLink), ...(m.explore ? [xdLink(m.explore)] : [])].join(', '), m.aggro === 'aggressive' ? '<span style="color:var(--bad)">선공</span>' : '<span class="muted">비선공</span>'])));
 }
 function bindMobs() {
   main.querySelector('select[data-f="island"]').addEventListener('input', (e) => { mobState.island = e.target.value; renderMobList(); });
@@ -1129,16 +1196,18 @@ function pageMob(id) {
   if (!m) return notFound();
   const c = D.constants;
   const atk = m.attack;
-  const stats = [['레벨', m.level], ['HP', fmt(m.hp)], ['공격력', fmt(m.atk)], ['공격 계수', `${Math.round(atk.coef * 100)}%`], ['공격 간격', `${atk.cdSec}초`], ['공격 방식', atk.kind === 'melee' ? `근접 ${atk.range}` : `원거리 ${atk.range}`], ...(m.skill ? [['특수 공격', `${esc(m.skill.name)} · ${m.skill.at === 'self' ? '제자리' : '대상 발밑'} 반경 ${Math.round(m.skill.r * 10) / 10} · ${m.skill.warnSec}초 예고 · 계수 ${Math.round(m.skill.coef * 100)}% · ${Math.round(m.skill.cdSec * 10) / 10}초마다`]] : []), ['이동 속도', m.speed], ['경험치', fmt(m.exp)], ['리스폰', m.respawnSec ? `${m.respawnSec >= 60 ? `${m.respawnSec / 60}분` : `${m.respawnSec}초`}` : '—']];
+  const stats = [['레벨', levelValue(m.level)], ['HP', fmt(m.hp)], ['공격력', fmt(m.atk)], ['공격 계수', `${Math.round(atk.coef * 100)}%`], ['공격 간격', `${atk.cdSec}초`], ['공격 방식', atk.kind === 'melee' ? `근접 ${atk.range}` : `원거리 ${atk.range}`], ...(m.skill ? [['특수 공격', `${esc(m.skill.name)} · ${m.skill.at === 'self' ? '제자리' : '대상 발밑'} 반경 ${Math.round(m.skill.r * 10) / 10} · ${m.skill.warnSec}초 예고 · 계수 ${Math.round(m.skill.coef * 100)}% · ${Math.round(m.skill.cdSec * 10) / 10}초마다`]] : []), ['이동 속도', m.speed], ['경험치', fmt(m.exp)], ...(m.explore ? [] : [['리스폰', m.respawnSec ? `${m.respawnSec >= 60 ? `${m.respawnSec / 60}분` : `${m.respawnSec}초`}` : '—']])];
   const lootRows = [...m.loot.entries].sort((a, b) => b.chance - a.chance).map((e) => tr([itemLink(e.itemId), R(pct(e.chance)), R(e.qty ? `${e.qty[0]}~${e.qty[1]}` : 1), R(`<span class="muted small">${oneIn(e.chance)}</span>`)]));
   const gearIds = m.loot.entries.filter((e) => EQUIP.includes(M.items.get(e.itemId)?.kind));
   const gearP = 1 - gearIds.reduce((p, e) => p * (1 - e.chance), 1);
-  const gearNote = gearIds.length ? `<p class="small" style="margin-top:10px">장비: T${m.gearTier} ${esc(D.tiers[m.gearTier - 1]?.set ?? '')} 11종 중 하나 이상 ${pct(gearP)}(항목마다 따로 굴림). 떨어질 때 등급을 굴립니다: ${esc(m.gearGrades === 'fieldBoss' ? D.constants.grades.fieldBossText : D.constants.grades.fieldText)}</p>` : '';
+  const gearNote = gearIds.length ? `<p class="small" style="margin-top:10px">장비: T${m.gearTier} ${esc(D.tiers[m.gearTier - 1]?.set ?? '')} ${gearIds.length}종 중 하나 이상 ${pct(gearP)}(항목마다 따로 굴림). 떨어질 때 등급을 굴립니다: ${esc(m.gearGradeText ?? (m.gearGrades === 'fieldBoss' ? D.constants.grades.fieldBossText : D.constants.grades.fieldText))}</p>` : '';
   const raid = D.raids.find((r) => r.bossId === m.id);
   const wb = D.worldBosses.find((w) => w.bossId === m.id);
+  const xd = m.explore ? M.explore.get(m.explore) : null;
+  const xdRole = !xd ? '' : xd.boss.id === m.id ? '최종 보스입니다.' : xd.midBoss.id === m.id ? '중간 보스입니다. 쓰러뜨리면 열쇠가 나옵니다.' : '몬스터입니다.';
   return `
     ${crumb('#/mobs', '몬스터 도감')}
-    <div class="detail-head"><span class="ico lg ph">${icon(m.kind === 'field' ? 'skull' : 'crown', 'i')}</span><div><h1>${esc(m.name)}</h1><div class="chips"><span class="chip">${MOB_KIND[m.kind]}</span><span class="chip" ${m.aggro === 'aggressive' ? 'style="color:var(--bad)"' : ''}>${m.aggro === 'aggressive' ? '선공' : '비선공'}</span>${m.islands.map((i) => `<span class="chip">${islandLink(i)}</span>`).join('')}</div></div></div>
+    <div class="detail-head"><span class="ico lg ph">${icon(m.kind === 'field' ? 'skull' : 'crown', 'i')}</span><div><h1>${esc(m.name)}</h1><div class="chips"><span class="chip">${mobKind(m)}</span><span class="chip" ${m.aggro === 'aggressive' ? 'style="color:var(--bad)"' : ''}>${m.aggro === 'aggressive' ? '선공' : '비선공'}</span>${m.islands.map((i) => `<span class="chip">${islandLink(i)}</span>`).join('')}${xd ? `<span class="chip">${xdLink(xd.id)}</span>` : ''}</div></div></div>
     <dl class="stats">${stats.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
     ${raid ? `<p style="margin-top:12px">${islandLink(raid.id)}의 보스입니다. 보상은 레이드 클리어 보상으로 나옵니다.</p>${gimmickBlock(raid.gimmicks, raid.phases, true)}` : ''}
     ${wb ? `<p style="margin-top:12px">${islandLink(wb.islandId)}의 원정 필드 보스입니다. ${wb.periodSec / 60}분마다 ${wb.activeSec / 60}분 동안 나타나고, 기여(피해 + 지원 + 치유)한 사람 모두가 지분만큼 <a href="#/world#wb-${esc(wb.id)}">원정 보상</a>을 나눠 받습니다.</p>${gimmickBlock(wb.gimmicks, wb.phases, true)}` : ''}
@@ -1146,10 +1215,11 @@ function pageMob(id) {
     ${D.charybdis?.mobId === m.id ? charybdisBlock(D.charybdis) : ''}
     ${D.jormungandr?.mobId === m.id ? jormungandrBlock(D.jormungandr) : ''}
     ${(D.seaGuides ?? []).filter((g) => g.mobs.includes(m.id)).map((g) => `<p style="margin-top:12px">깊은 바다 <a href="#/world#sea-${esc(g.id)}">${esc(g.name)}</a> — ${esc(g.line)}</p>`).join('')}
+    ${xd ? `<p style="margin-top:12px">탐험 던전 ${xdLink(xd.id)}의 ${xdRole} 레벨·HP·공격력은 들어온 사람 가운데 가장 높은 레벨과 인원에 맞춰 바뀝니다. 잡아도 경험치·전리품이 없고, 보상은 <a href="#/explore/${esc(xd.id)}#reward">깼을 때</a> 받습니다.</p>` : `
     <h2>드랍표 <span class="muted small">베리 ${fmt(m.loot.gold[0])}~${fmt(m.loot.gold[1])}</span></h2>
     ${table(['아이템', { t: '확률', c: 'r' }, { t: '개수', c: 'r' }, { t: '', c: 'r' }], lootRows)}
     ${gearNote}
-    <p class="muted small" style="margin-top:10px">경험치는 몬스터와 레벨이 같을 때 값입니다. 내가 ${c.expPenaltyDiff[0]}레벨 이상 높으면 50%, ${c.expPenaltyDiff[1]}레벨 이상 높으면 10%만 받습니다.</p>`;
+    <p class="muted small" style="margin-top:10px">경험치는 몬스터와 레벨이 같을 때 값입니다. 내 레벨이 높을수록 받는 경험치가 줄어듭니다.</p>`}`;
 }
 
 /** 깊은 바다 보스(심연 크라켄): 레벨·HP는 곁 선원에 맞춰 정해진다 — 위 표의 수치는 기본값. 배 위 규칙 · 배 크기 · 기믹 */
@@ -1275,8 +1345,10 @@ function objectiveText(o) {
     case 'killBoss': return `${mobLink(o.mobId)} 처치`;
     case 'talk': return `${esc(D.npcNames[o.npcId] ?? o.npcId)}와 대화`;
     case 'collect': return `${itemLink(o.itemId)} ${o.n}개 모으기(${mobLink(o.fromMob)}에게서 ${pct(o.chance)})`;
+    case 'deliver': return `${itemLink(o.itemId)} ${o.n}개 건네기`;
+    case 'reach': return o.label ? esc(o.label) : `${islandLink(o.islandId)} 목적지 (${fmt(o.x)}, ${fmt(o.y)}) 가기 · 반경 ${fmt(o.r)}칸`;
     case 'travel': return `${islandLink(o.islandId)}로 이동`;
-    case 'level': return `Lv ${o.n} 달성`;
+    case 'level': return D.levelBands ? '한 칸 더 성장' : `${fmtLevel(o.n, "Lv ")} 달성`;
     case 'sellTrade': return `다른 계정 모험가에게 1:1 거래로 ${itemLink(o.itemId)} ${o.n}개 팔기(상대가 같은 거래에서 베리를 내야 셈)`;
     case 'act': return `${esc(o.label ?? o.act)} ${o.n}번`;
     case 'power': return `전투력 ${fmt(o.n)} 달성`;
@@ -1285,7 +1357,7 @@ function objectiveText(o) {
 }
 /** 퀘스트 표(장 번호·이름·NPC · 최소 레벨 · 목표 · 보상) — 섬 카드와 고양이 의뢰가 쓴다. 본 퀘스트 장 번호(「1-3」)는 이름 앞 옅은 글자 */
 function questTable(quests) {
-  return table(['퀘스트', { t: 'Lv', c: 'r' }, '목표', '보상'], quests.map((q) => tr([`${q.chapter ? `<span class="muted">${esc(q.chapter)}</span> ` : ''}${esc(q.name)}${q.side ? ' <span class="chip">곁가지</span>' : ''}${q.cine ? ` <span class="chip accent" title="완료하면 컷신이 나옵니다">컷신 · ${esc(q.cine)}</span>` : ''}<div class="muted small">${esc(q.npc)}</div>`, R(q.minLevel), `<span class="small">${q.objectives.map(objectiveText).join('<br>')}</span>`, `<span class="small">경험치 ${fmt(q.rewards.exp)} · ${fmt(q.rewards.gold)} 베리${(q.rewards.items ?? []).map((i) => `<br>${esc(M.items.get(i.itemId)?.name ?? i.itemId)} ×${i.qty}`).join('')}${(q.rewards.bound ?? []).map((i) => `<br>${esc(M.items.get(i.itemId)?.name ?? i.itemId)}${i.enh ? ` +${i.enh}` : ''} ×${i.qty} · 귀속`).join('')}${q.rewards.gear ? `<br>${questGearText(q.rewards.gear)}` : ''}</span>`])));
+  return table(['퀘스트', { t: 'Lv', c: 'r' }, '목표', '보상'], quests.map((q) => tr([`${q.chapter ? `<span class="muted">${esc(q.chapter)}</span> ` : ''}${esc(q.name)}${q.side ? ' <span class="chip">곁가지</span>' : ''}${q.guide ? ' <span class="chip accent">길잡이</span>' : ''}${q.bottle ? ' <span class="chip">병 편지</span>' : ''}${q.cine ? ` <span class="chip accent" title="완료하면 컷신이 나옵니다">컷신 · ${esc(q.cine)}</span>` : ''}<div class="muted small">${esc(q.npc)}</div>`, R(levelValue(q.minLevel)), `<span class="small">${q.objectives.map(objectiveText).join('<br>')}</span>`, `<span class="small">경험치 ${fmt(q.rewards.exp)} · ${fmt(q.rewards.gold)} 베리${q.rewards.coreGold > 0 ? ` · ${fmt(q.rewards.coreGold)} 골드` : ''}${(q.rewards.items ?? []).map((i) => `<br>${esc(M.items.get(i.itemId)?.name ?? D.itemNames?.[i.itemId] ?? i.itemId)} ×${i.qty}`).join('')}${(q.rewards.bound ?? []).map((i) => `<br>${esc(M.items.get(i.itemId)?.name ?? D.itemNames?.[i.itemId] ?? i.itemId)}${i.enh ? ` +${i.enh}` : ''} ×${i.qty} · 귀속`).join('')}${q.rewards.gear ? `<br>${questGearText(q.rewards.gear)}` : ''}</span>`])));
 }
 function pageWorld() {
   const islands = D.islands.map((isl) => {
@@ -1294,31 +1366,39 @@ function pageWorld() {
     const quests = isl.quests.map((q) => M.quests.get(q));
     return `
       <section class="card" id="isl-${isl.id}">
-        <h2 style="margin-top:0">${esc(isl.name)} ${isl.hub ? '<span class="chip accent">시작 마을</span> <span class="chip">사냥터 없음</span>' : `<span class="chip">Lv${isl.levelRange[0]}~${isl.levelRange[1]}</span> <span class="chip">입장 Lv${isl.minLevel}</span>`}${isl.partyGoldSplit ? ' <a class="chip" href="#/drops">파티 베리 나눔</a>' : ''} <span class="chip">상점 ${isl.shopTiers.map((t) => `T${t}`).join('·')}</span></h2>
+        <h2 style="margin-top:0">${esc(isl.name)} ${isl.hub ? '<span class="chip accent">시작 마을</span> <span class="chip">사냥터 없음</span>' : `<span class="chip">${levelRange(isl.levelRange[0], isl.levelRange[1], "Lv", "~")}</span> <span class="chip">입장 ${fmtLevel(isl.minLevel)}</span>`}${isl.partyGoldSplit ? ' <a class="chip" href="#/drops">파티 베리 나눔</a>' : ''} <span class="chip">상점 ${isl.shopTiers.map((t) => `T${t}`).join('·')}</span></h2>
         <div class="grid g2">
           <div>
-            ${isl.hub ? `<p class="small">새 캐릭터가 처음 서는 마을입니다. 대장간·잡화점·창고·젬 상점이 모여 있고, 레이드·일일 던전·필드 보스 원정은 모두 <b>선술집 주인</b>에게서 출발합니다. 귀환 두루마리를 쓰면 이 마을 부두로 돌아옵니다. 광장 모닥불가에 둘러앉을 수 있고, 음유시인은 류트 연주를 할 수 있습니다. 매일 밤 ${D.village.fireworks.hourKst}시 폭죽놀이, 체스·오목, 날씨(눈·꽃비·풍등 밤)는 <a href="#/world#village">${esc(D.village.name)} 놀거리</a>를 보세요.</p>` : `<h3>몬스터</h3>
+            ${isl.hub ? `<p class="small">새 캐릭터가 처음 서는 마을입니다. 대장간·잡화점·창고·젬 상점이 모여 있고, 레이드·일일 던전·필드 보스 원정은 모두 <b>선술집 주인</b>에게서 출발합니다. 귀환 두루마리를 쓰면 이 마을 부두로 돌아옵니다.${D.village.channels ? ` 마을 #1~#${fmt(D.village.channels.town)} 채널로 나뉩니다.${D.village.channels.rich > 0 ? ` 부자동네 #1~#${fmt(D.village.channels.rich)}은 ${fmt(D.village.channels.richBerry)} 베리를 한 번 내면 계정의 모든 캐릭터가 들어갑니다.` : ''}` : ''} 광장 모닥불가에 둘러앉을 수 있고, 음유시인은 류트 연주를 할 수 있습니다. 매일 밤 ${D.village.fireworks.hourKst}시 폭죽놀이, 체스·오목, 날씨(눈·꽃비·풍등 밤)는 <a href="#/world#village">${esc(D.village.name)} 놀거리</a>를 보세요.</p>` : `<h3>몬스터</h3>
             <ul class="plain">${normal.map((m) => `<li>${mobLink(m.id)}</li>`).join('')}
               ${elite ? `<li><span class="chip">정예</span> ${mobLink(elite.id)} · ${D.constants.elite.respawnSec / 60}분마다</li>` : ''}
               ${isl.bossId ? `<li><span class="chip accent">필드 보스</span> ${mobLink(isl.bossId)} · ${D.constants.bossRespawnSec}초마다</li>` : ''}</ul>`}
             <h3 style="margin-top:12px">NPC</h3>
             <p class="small">${isl.npcs.map((n) => `${esc(n.name)} <span class="muted">(${ROLE[n.role] ?? n.role})</span>`).join(' · ')}</p>
-            ${isl.hub || !isl.chests ? '' : `<p class="small muted">보물상자 ${isl.chests}개(필드 곳곳 + 마을, 자리는 무작위로 옮김) · 상자 보상은 <a href="#/drops">드랍률</a> 참고</p>`}
+            ${isl.sights ? `<p class="small">볼거리: ${isl.sights.map(esc).join(' · ')}</p>` : ''}
           </div>
           <div>
             <h3>상점</h3>
             <div class="chips">${isl.shop.map((id) => { const it = M.items.get(id); return `<a class="chip" href="#/items/${id}">${esc(it?.name ?? id)}</a>`; }).join('')}</div>
           </div>
         </div>
-        ${quests.length ? `<details style="margin-top:12px"><summary>퀘스트 ${quests.length}개 (곁가지 의뢰 ${quests.filter((q) => q.side).length}개 — 섬 안내인이 주는 선택 퀘스트, 한 번씩)</summary>${questTable(quests)}</details>` : ''}
+        ${quests.length ? `<details style="margin-top:12px"><summary>퀘스트 ${quests.length}개 (곁가지 의뢰 ${quests.filter((q) => q.side).length}개 — ${quests.some((q) => q.flag) ? '선택 퀘스트, 한 번씩' : '섬 안내인이 주는 선택 퀘스트, 한 번씩'})</summary>${questTable(quests)}</details>` : ''}
       </section>`;
   }).join('');
-  const raids = D.raids.map((r) => `
+  // 사다리 단계 순번은 운영 중인 단계만 센다(2026-11-08 — 보통 1 · 어려움 2 · 지옥 3)
+  const ladderOpen = D.raids.filter((x) => x.ladder && !x.closed);
+  const ladderNo = (r) => ladderOpen.filter((x) => x.ladder.group === r.ladder.group && x.ladder.step <= r.ladder.step).length;
+  const closedCard = (r) => `
     <section class="card" id="raid-${r.id}">
-      <h2 style="margin-top:0">${esc(r.name)} <span class="chip">입장 Lv${r.minLevel}</span>${r.guild ? ' <span class="chip">길드 레이드</span>' : ''} <span class="chip">${r.minParty === 1 ? '혼자' : r.minParty}~${r.size}인</span> <span class="chip">제한 ${r.timeLimitSec / 60}분</span>${r.cooldownSec ? ` <span class="chip">클리어 뒤 재입장 ${Math.round(r.cooldownSec / 60)}분</span>` : ''}</h2>
-      <p>보스: ${mobLink(r.bossId)} · HP ${fmt(M.mobs.get(r.bossId)?.hp ?? 0)}${r.bossHpScale ? ` × (${r.bossHpScale.base} + ${r.bossHpScale.perExtra} × (입장 인원 − ${r.bossHpScale.from ?? 1}${(r.bossHpScale.from ?? 1) > 1 ? ', 0 미만이면 0' : ''}))` : ''}${r.guideIsland ? ` · ${islandLink(r.guideIsland)}의 레이드 안내인에게서 출발` : ''}</p>
-      ${r.ladder ? `<p><b>만렙 사다리 ${r.ladder.step}단계(${esc(r.ladder.stepName)})</b> · <b>입장 전투력 ${fmt(r.ladder.power)}</b> — 파티원 각자의 지금 전투력(레이드 창 「내 전투력」)이 이 값 이상이어야 출발·입장합니다(레벨이 없는 대장장이·연금술사는 면제). 입문 → 보통 → 어려움 → 매우 어려움 → 지옥 순서로 페이즈와 기믹이 늘어나고 보스가 세집니다.</p>` : ''}
-      ${r.guild ? '<p class="small">길드장·부길드장이 출발을 요청하면 접속한 길드원 전원(입장 레벨 이상·재입장 대기 아님)에게 준비 확인이 갑니다. 어느 섬에 있든 준비 완료를 누르면 바로 들어가고, 끝나면 각자 있던 섬으로 돌아옵니다. 보스는 뛰어올라 내리꽂고(도약) 직선으로 돌진하며, 보스 품이 안전한 고리(도넛) 패턴이 있습니다.</p>' : '<p class="small">레이드 창의 <b>레이드 파티</b>에서 이 레이드를 함께 갈 사람을 따로 모으거나(모집 글) 다른 사람의 레이드 파티에 참가할 수 있습니다. 레이드 파티에 있으면 출발할 때 필드 파티 대신 레이드 파티로 가고, 필드 파티는 그대로 남습니다. 레이드 파티가 없으면 필드 파티(없으면 혼자)로 출발합니다. 일일 던전·무한의 던전도 같습니다.</p>'}
+      <h2 style="margin-top:0">${esc(r.name)} <span class="chip">운영 종료</span></h2>
+      <p class="small">새로 들어갈 수 없습니다. 가진 장비·기록·칭호는 그대로입니다.</p>
+    </section>`;
+  const raids = D.raids.map((r) => r.closed ? closedCard(r) : `
+    <section class="card" id="raid-${r.id}">
+      <h2 style="margin-top:0">${esc(r.name)} <span class="chip">입장 ${fmtLevel(r.minLevel)}</span>${r.guild ? ' <span class="chip">길드 레이드</span>' : ''} <span class="chip">${r.minParty === 1 ? '혼자' : r.minParty}~${r.size}인</span> <span class="chip">제한 ${r.timeLimitSec / 60}분</span></h2>
+      <p>보스: ${mobLink(r.bossId)} · HP ${fmt(M.mobs.get(r.bossId)?.hp ?? 0)}${r.bossHpScale ? ` × (${r.bossHpScale.base} + ${r.bossHpScale.perExtra} × (입장 인원 − ${r.bossHpScale.from ?? 1}${(r.bossHpScale.from ?? 1) > 1 ? ', 0 미만이면 0' : ''}))` : ''}${r.guideIsland ? ` · ${r.guideIsland === D.tavern.islandId ? `<a href="#/world#tavern">${esc(D.tavern.hall)}</a>` : islandLink(r.guideIsland)}의 레이드 안내인에게서 출발` : ''}</p>
+      ${r.ladder ? `<p><b>만렙 사다리 ${ladderNo(r)}단계(${esc(r.ladder.stepName)})</b> · <b>입장 전투력 ${fmt(r.ladder.power)}</b> — 파티원 각자의 지금 전투력(레이드 창 「내 전투력」)이 이 값 이상이어야 출발·입장합니다(레벨이 없는 대장장이·연금술사는 면제). ${ladderOpen.filter((x) => x.ladder.group === r.ladder.group).map((x) => esc(x.ladder.stepName)).join(' → ')} 순서로 페이즈와 기믹이 늘어나고 보스가 세집니다.</p>` : ''}
+      ${r.guild ? '<p class="small">길드원 누구나 출발을 요청하면 접속한 길드원 가운데 입장 레벨 이상이고 오늘 입장이 남은 사람 모두에게 준비 확인이 갑니다. 어느 섬에 있든 준비 완료를 누르면 바로 들어가고, 끝나면 각자 있던 섬으로 돌아옵니다. 보스는 뛰어올라 내리꽂고(도약) 직선으로 돌진하며, 보스 품이 안전한 고리(도넛) 패턴이 있습니다.</p>' : '<p class="small">레이드 창의 <b>레이드 파티</b>에서 이 레이드를 함께 갈 사람을 따로 모으거나(모집 글) 다른 사람의 레이드 파티에 참가할 수 있습니다. 레이드 파티에 있으면 출발할 때 필드 파티 대신 레이드 파티로 가고, 필드 파티는 그대로 남습니다. 레이드 파티가 없으면 필드 파티(없으면 혼자)로 출발합니다. 일일 던전·무한의 던전도 같습니다.</p>'}
       <p class="small">혼자 들어가도, 여럿이 들어가도 클리어 보상은 같습니다. 같은 네트워크(IP)로 접속한 캐릭터 둘은 함께 들어갈 수 없습니다.</p>
       ${table(['페이즈', { t: '보스 HP', c: 'r' }, '패턴'], r.phases.map((p) => tr([`${p.phase}`, R(`${p.fromHpPct}% 이하`), esc(p.label) + (p.lethal ? ' <span class="small">· 즉사 기믹(HP 채우기)</span>' : '') + (p.debuffs?.length ? `<br><span class="small">맞으면: ${p.debuffs.map(esc).join(' · ')}</span>` : '')])))}
       ${r.enrage ? `<p class="small" style="margin-top:8px">격노: 시작 ${r.enrage.afterSec / 60}분 뒤 보스 피해 ×${r.enrage.damageMultiplier}</p>` : ''}
@@ -1327,17 +1407,17 @@ function pageWorld() {
       ${gimmickBlock(r.gimmicks, r.phases)}
       <h3>보상 (참가자 전원)</h3>
       <ul class="plain small">
-        <li>경험치 ${fmt(r.rewards.exp)} · ${fmt(r.rewards.gold)} 베리 · ${r.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ×${i.qty}`).join(', ')}${r.rewards.byLevel ? ` (입장 레벨 Lv${r.minLevel} 기준 — <b>받는 사람 레벨에 맞춰 늘어남</b>: 베리 ×(내 레벨 ÷ ${r.minLevel}), 아이템 ×(1 + 내 레벨 ÷ ${r.minLevel}) ÷ 2, 경험치는 내 레벨의 한 레벨 몫 비율만큼)` : ''}</li>
-        ${r.rewards.gems ? `<li>${esc(D.gems.name)} <b>${r.rewards.gems[0]}~${r.rewards.gems[1]}개 확정</b>(클리어마다 전원, 레이드 공통 젬 확률과 별개)</li>` : ''}
-        <li>${r.rewards.gearChance >= 1 ? '<b>반드시</b>' : `${pct(r.rewards.gearChance)} 확률로`} ${esc(D.raidSets.find((s) => s.raidId === r.id)?.prefix ?? '이 보스')} 세트 1점(${r.rewards.gearPool.length}종 중 내가 쓸 수 있는 것, 첫 클리어는 자기 직업 무기). 등급: ${esc(D.constants.grades.raidText)}</li>
-        ${growthLine(r.growth, `입장 레벨(Lv${r.minLevel})`, '모든 레이드 합산')}
-        ${r.rewards.firstClearUnique ? '<li><b>캐릭터마다 처음 깰 때 한 번</b>: 이 레이드 세트 중 내 직업 무기 + 직업 무관 부위에서 원하는 1개를 골라 <b>유니크 등급</b>으로 받습니다(귀속 아님). 가방이 차 있거나 창을 닫아도 다음에 접속할 때 다시 고를 수 있습니다. 히든 직업은 받지 못합니다. 서버 최초 칭호는 없습니다.</li>' : ''}
-        ${r.dawn ? `<li><b>클리어마다 1명</b>: ${itemLink(r.dawn)}(<span class="rar-legendary">전설</span> 목걸이, 각성 상태로 받음)을 레이드 안 참가자 중 한 명이 받습니다. 파티장이 출발 전에 레이드 창 지옥 단계의 「황혼의 아침 받을 사람」에서 정할 수 있고, 정하지 않으면(또는 정한 사람이 클리어 때 레이드 안에 없으면) 무작위입니다. 받으면 레이드 참가자에게 알리고, 가방이 차 있으면 우편으로 갑니다. 귀속이라 거래할 수 없지만 상점에 팔거나 버릴 수 있습니다.</li>` : ''}
+        <li>${[`경험치 ${fmt(r.rewards.exp)}`, `${fmt(r.rewards.gold)} 베리`, ...r.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ×${i.qty}`)].join(' · ')}</li>
+        ${r.egoSouls ? `<li>${itemLink(D.ego.soul.id)} ×${fmt(r.egoSouls)}(한 사람마다 확정 · 핫타임·이벤트 배율 없음 · 에고소드 성장 재료)</li>` : ''}
+        ${raidRatesHtml(r) ? `<li>${esc(raidGearSet(r)?.prefix ?? '이 보스')} 세트(${r.rewards.gearPool.length}종 중 내가 쓸 수 있는 것, 첫 클리어는 자기 직업 무기) — 등급마다 따로 굴려 나온 등급마다 1점: ${raidRatesHtml(r)}</li>` : ''}
+        ${r.milestones?.length ? `<li>계정 누적 90크레딧 주기 · ${r.guild ? '유효 승리당 2크레딧' : '유효 승리당 1크레딧'} · ${r.milestones.map(row => row.credits.join('·') + '회 ' + esc(rarName(row.grade))).join(' / ')} 장비 선택</li>` : ''}
+        ${r.rewards.firstClear ? `<li><b>캐릭터마다 처음 깰 때 한 번</b>: 이 레이드 세트 중 내 직업 무기 + 직업 무관 부위에서 원하는 1개를 골라 <b class="rar-${r.rewards.firstClear}">${esc(rarName(r.rewards.firstClear))} 등급의 캐릭터 귀속 장비</b>로 받습니다. 가방이 차 있거나 창을 닫아도 다음에 접속할 때 다시 고를 수 있습니다. 히든 직업은 받지 못합니다.</li>` : ''}
+        ${r.dawn ? `<li><b>클리어마다 1명</b>: ${itemLink(r.dawn)}(<span class="rar-legendary">전설</span> 목걸이, 각성 상태로 받음)을 레이드 안 참가자 중 한 명이 받습니다. 파티장이 출발 전에 레이드 창 ${esc(r.ladder?.stepName ?? '')} 단계의 「황혼의 아침 받을 사람」에서 정할 수 있고, 정하지 않으면(또는 정한 사람이 클리어 때 레이드 안에 없으면) 무작위입니다. 받으면 레이드 참가자에게 알리고, 가방이 차 있으면 우편으로 갑니다. 귀속이라 거래할 수 없지만 상점에 팔거나 버릴 수 있습니다.</li>` : ''}
       </ul>
     </section>`).join('');
   const worldBosses = D.worldBosses.map((w) => `
     <section class="card" id="wb-${w.id}">
-      <h2 style="margin-top:0">${esc(w.name)} <span class="chip">누구나 참여</span> <span class="chip">${w.periodSec / 60}분마다(정각 기준) · ${w.activeSec / 60}분 동안</span></h2>
+      <h2 style="margin-top:0">${esc(w.name)} <span class="chip">${fmtLevel(w.minLevel)}+</span> <span class="chip">누구나 참여</span> <span class="chip">${w.periodSec / 60}분마다(정각 기준) · ${w.activeSec / 60}분 동안</span></h2>
       <p>보스: ${mobLink(w.bossId)} · HP ${fmt(M.mobs.get(w.bossId)?.hp ?? 0)} · 노을마을 선술집 주인에게서 「원정」으로 건너갑니다. 파티 · 인원 제한이 없습니다.</p>
       <p><b>출현 시간</b>: 매시 정각과 30분(${w.periodSec / 60}분 간격)에 나타나 <b>${w.activeSec / 60}분 동안</b> 머뭅니다. 그 안에 쓰러뜨리지 못하면 물러나고, 기여한 사람은 깎은 HP 비율만큼 줄어든 보상을 받습니다. 1인 피해 한도는 없습니다.</p>
       ${table(['페이즈', { t: '보스 HP', c: 'r' }, '패턴'], w.phases.map((p) => tr([`${p.phase}`, R(`${p.fromHpPct}% 이하`), esc(p.label)])))}
@@ -1346,24 +1426,24 @@ function pageWorld() {
       <h3>보상 (기여한 사람 모두 — 기여 = 피해 + min(min(지원 × ${D.constants.worldBossSupWeight}, 1위 피해의 ${Math.round(D.constants.worldBossSupCap * 100)}%) + 다른 사람 치유 × ${D.constants.worldBossHealWeight}, 1위 피해의 ${Math.round(D.constants.worldBossAssistCap * 100)}%))</h3>
       <p class="small">아래 보상 풀을 기여 지분만큼 나눠 받습니다. 한 번이라도 기여했으면 최소 ${w.floorSharePct}% 몫을 보장하고, 그만큼 모두의 몫을 다시 나눠 몫의 합이 보상 풀을 넘지 않습니다(내 몫 = max(내 지분, ${w.floorSharePct}%) ÷ 모두의 max(지분, ${w.floorSharePct}%) 합). 시간이 다 되어 물러나면 몫 × 깎은 HP 비율. 낱개 보상(강화서·젬)은 몫을 곱한 기대값으로 확률 반올림합니다.</p>
       <ul class="plain small">
-        <li>보상 풀: ${fmt(w.rewards.gold)} 베리 · 경험치(${levelShare(pct(w.rewards.expLevelFrac))}) · ${w.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ${i.qty[0]}~${i.qty[1]}개`).join(', ')} · 젬 ${w.rewards.gems[0]}~${w.rewards.gems[1]}개</li>
+        <li>보상 풀: ${[w.rewards.gold > 0 ? `${fmt(w.rewards.gold)} 베리` : '', w.rewards.items.map((i) => `${esc(M.items.get(i.itemId)?.name)} ${i.qty[0]}~${i.qty[1]}개`).join(', '), `젬 ${w.rewards.gems[0]}~${w.rewards.gems[1]}개`].filter(Boolean).join(' · ')}</li>
+        <li>경험치(${fbossExp(w)})</li>
         ${w.rewards.legendaryChance ? `<li>처치 때만: min(100%, ${pct(w.rewards.legendaryChance)} × 내 몫) 확률로 내 레벨 티어 장비 부위 1점을 전설 등급으로</li>` : ''}
         <li>처치 때만: ${itemLink(w.rareDrop.itemId)} — ${pct(w.rareDrop.chance)} × (내 기여 ÷ 1위 기여). 1위는 ${pct(w.rareDrop.chance)}, 1위의 절반을 기여했으면 그 절반</li>
-        ${growthLine(w.growth, `보스 레벨(Lv${w.growth.level})`, '처치 때만 셈')}
         <li>전투 중 보스 바 아래에 내 지분·순위와 물러나기까지 남은 시간이 보입니다.</li>
       </ul>
     </section>`).join('');
   const inf = D.infinite;
   const infCard = `
     <section class="card" id="raid-${inf.id}">
-      <h2 style="margin-top:0">${esc(inf.name)} <span class="chip">입장 Lv${inf.minLevel}</span> <span class="chip">혼자~${inf.size}인</span> <span class="chip">최대 ${inf.maxWave}웨이브</span> <span class="chip">재입장 대기 없음</span></h2>
+      <h2 style="margin-top:0">${esc(inf.name)} <span class="chip">입장 ${fmtLevel(inf.minLevel)}</span> <span class="chip">혼자~${inf.size}인</span> <span class="chip">최대 ${inf.maxWave}웨이브</span></h2>
       <p>노을마을 선술집 주인의 레이드 목록에서 출발합니다(파티 없이 혼자도 가능). ${inf.firstWaveSec}초 뒤 1웨이브가 몰려오고, 투기장의 몬스터를 모두 쓰러뜨리면 웨이브 클리어 → ${inf.breakSec}초 쉬고 다음 웨이브. ${inf.bossEvery}웨이브마다 보스(호위 ${inf.bossEscorts})가 나옵니다. <b>${inf.maxWave}웨이브를 넘기면 완주</b>로 도전이 끝나고 잠시 뒤 원래 자리로 돌아갑니다.</p>
       <p class="small">몬스터 수치는 웨이브마다 곱으로 커집니다: HP ${fmt(inf.scaling.hp)} × ${inf.scaling.hpGrowth}^(웨이브−1), 공격력 ${inf.scaling.atk} × ${inf.scaling.atkGrowth}^(웨이브−1). 보스 = HP ×${inf.scaling.bossHpMul} · 공격력 ×${inf.scaling.bossAtkMul}. 처치 경험치·처치 드랍은 없습니다(보상은 웨이브 클리어 때).</p>
       ${inf.bossTimeSec ? `<p class="small"><b>보스 웨이브 제한 시간 ${Math.round(inf.bossTimeSec / 60)}분</b>: 보스가 나온 순간부터 화면 위 웨이브 표시에 남은 시간이 흐릅니다. 그 안에 웨이브를 정리하지 못하면 남은 몬스터가 사라지고 도전이 끝납니다(그 보스 웨이브는 기록·보상에 들지 않고, 앞 웨이브까지의 보상·기록은 그대로).${inf.finalBoss ? ` 마지막 ${inf.maxWave}웨이브 보스는 천공의 왕좌의 ${mobLink(inf.finalBoss)}(같은 패턴, 수치는 웨이브 공식)입니다.` : ''}</p>` : ''}
       ${table([{ t: '웨이브', c: 'r' }, { t: '몬스터', c: 'r' }, { t: 'HP', c: 'r' }, { t: '공격력', c: 'r' }, '보스', { t: '클리어 베리', c: 'r' }, { t: '경험치', c: 'r' }, { t: '강화서', c: 'r' }, { t: esc(D.gems.name), c: 'r' }], inf.waves.map((w) => tr([R(w.wave), R(w.count), R(fmt(w.mob.hp)), R(fmt(w.mob.atk)), w.bossId ? `${mobLink(w.bossId)} <span class="muted small">HP ${fmt(w.bossStats.hp)} · 공격력 ${fmt(w.bossStats.atk)}</span>` : '', R(fmt(w.gold)), R(pct(w.expPct)), R(w.scrolls || ''), R(pct(w.gem.chance))])), { scroll: true })}
       <h3>보상 (웨이브를 넘길 때마다 그 웨이브에 싸운 사람)</h3>
       <ul class="plain small">
-        <li>${fmt(inf.rewards.gold)} × ${inf.rewards.goldGrowth}^(웨이브−1) 베리 · 경험치(${levelShare(`${pct(inf.rewards.expPct)} × (1 + ${inf.rewards.expGrowth} × (웨이브−1))`)} — <b>높은 웨이브일수록 많이</b>) · 보스 웨이브는 ${itemLink(D.scrolls.id)}(${inf.bossEvery}웨이브마다 ${inf.rewards.scrollsPerBoss}장씩 늘어남)</li>
+        <li>${fmt(inf.rewards.gold)} × ${inf.rewards.goldGrowth}^(웨이브−1) 베리 · 캐릭터 경험치 0 · 보스 웨이브는 ${itemLink(D.scrolls.id)}(${inf.bossEvery}웨이브마다 ${inf.rewards.scrollsPerBoss}장씩 늘어남)</li>
         <li>${esc(D.gems.name)}: 웨이브마다 ${pct(D.gems.drop.wave.chance)}, <b>${D.gems.drop.wave.highFromWave}웨이브부터 ${pct(D.gems.drop.wave.high)}</b>(보스 웨이브는 ×${D.gems.drop.wave.bossMul})</li>
         <li>지역 재료: 웨이브마다 ${pct(inf.mat.wave)}, 보스 웨이브 ${pct(inf.mat.boss)} 확률로 ${inf.mat.qty[0]}~${inf.mat.qty[1]}개(보스 웨이브는 2배, 한 명마다 따로). 층 티어(${inf.gear.floorsPerTier}층마다 한 티어, 내 레벨 티어까지)에서 <b>아래로 ${inf.mat.spread}티어 사이</b> 무작위 티어의 지역 재료(대장장이 제련 재료)가 나옵니다.</li>
         <li>티어 장비: 웨이브마다 ${pct(inf.gear.chance.wave)}, 보스 웨이브 ${pct(inf.gear.chance.boss)} 확률로 1점(한 명마다 따로). <b>${inf.gear.floorsPerTier}층마다 한 티어씩</b> 올라갑니다: 1~${inf.gear.floorsPerTier}층은 T1(${esc(D.tiers[0].set)}), ${inf.gear.floorsPerTier + 1}~${inf.gear.floorsPerTier * 2}층은 T2(${esc(D.tiers[1].set)}) … T${D.tiers.length}까지. 다만 <b>내 레벨 티어를 넘지 않습니다</b>. 등급: ${esc(inf.gear.gradesText)}</li>
@@ -1379,7 +1459,7 @@ function pageWorld() {
   const aug = D.augment;
   const augCard = `
     <section class="card" id="raid-${aug.id}">
-      <h2 style="margin-top:0">${esc(aug.name)} <span class="chip">베타</span> <span class="chip">입장 Lv${inf.minLevel}</span> <span class="chip">혼자~${inf.size}인</span></h2>
+      <h2 style="margin-top:0">${esc(aug.name)} <span class="chip">베타</span> <span class="chip">입장 ${fmtLevel(inf.minLevel)}</span> <span class="chip">혼자~${inf.size}인</span></h2>
       <p>${esc(inf.name)}와 같은 투기장·웨이브·보상 규칙(${inf.maxWave}웨이브에서 완주)에 <b>${aug.every}웨이브를 넘길 때마다 증강 카드 3장 중 1장</b>을 고릅니다(${aug.pickSec}초 안에, 다시 뽑기 ${aug.rerolls}회, 시간이 지나면 무작위). 모두 고를 때까지 다음 웨이브를 기다립니다. 증강은 이번 도전 동안만 유지되고 투기장을 나가면 사라집니다. 같은 증강은 한 번만 가질 수 있습니다.</p>
       <p class="small">베타: 랭킹·서버 최초 돌파 보상·완주 칭호는 없고 개인 최고 기록만 따로 남습니다.</p>
       ${table(['선택', ...Object.values(aug.tierNames).map((n) => ({ t: esc(n), c: 'r' }))], aug.odds.map((o, i) => tr([`${(i + 1) * aug.every}웨이브${i === aug.odds.length - 1 ? '부터' : ''}`, R(`${o.silver}%`), R(`${o.gold}%`), R(`${o.prism}%`)])))}
@@ -1392,11 +1472,11 @@ function pageWorld() {
   const mulCell = (v) => R(v === 1 ? '<span class="muted">×1</span>' : `<b>×${v}</b>`);
   const duelCard = `
     <section class="card" id="duel">
-      <h2 style="margin-top:0">${esc(du.name)} <span class="chip">PvP</span> ${du.rules.map((r) => `<span class="chip">${esc(r.name)} Lv${r.minLevel}+</span>`).join(' ')} ${du.modes.map((m) => `<span class="chip">${esc(m.name)}</span>`).join(' ')}</h2>
+      <h2 style="margin-top:0">${esc(du.name)} ${du.enabled === false ? '<span class="chip">잠시 닫힘</span>' : ''} <span class="chip">PvP</span> ${du.rules.map((r) => `<span class="chip">${esc(r.name)} ${fmtLevel(r.minLevel)}+</span>`).join(' ')} ${du.modes.map((m) => `<span class="chip">${esc(m.name)}</span>`).join(' ')}</h2>
       <p>메뉴(ESC) › 결투장에서 규칙과 모드를 골라 <b>매칭</b>을 시작하거나, 다른 플레이어에게 <b>결투 신청</b>을 보냅니다(우클릭 메뉴 · 접속자 목록 · 채팅 <code>/결투 이름</code>, 3 대 3은 <code>/결투3 이름</code>, 동등 조건은 <code>/동등결투 이름</code> · <code>/동등결투3 이름</code>).</p>
       ${table(['규칙', { t: '참가', c: 'r' }, '몸·장비·스킬', { t: '피해', c: 'r' }, { t: '치유·보호막', c: 'r' }], [
-        tr([`<b>${esc(full.name)}</b>`, R(`Lv${full.minLevel}+`), '내 레벨·장비·유물·도감·전직 그대로', R(pct(full.damageMul)), R(pct(full.healMul))]),
-        tr([`<b>${esc(eq.name)}</b>`, R(`Lv${eq.minLevel}+ (전직 후)`), `모두 Lv${du.equal.level} 몸 + 그 티어 일반 +0 장비 7칸, 내 갈래의 2차 전직 스킬(각성)과 1·2차 패시브. 3차 스킬·유물·도감·증강·제련·강화는 빠집니다`, R(pct(eq.damageMul)), R(pct(eq.healMul))]),
+        tr([`<b>${esc(full.name)}</b>`, R(`${fmtLevel(full.minLevel)}+`), '내 레벨·장비·유물·도감·전직 그대로', R(pct(full.damageMul)), R(pct(full.healMul))]),
+        tr([`<b>${esc(eq.name)}</b>`, R(`${fmtLevel(eq.minLevel)}+ (전직 후)`), `모두 ${fmtLevel(du.equal.level)} 몸 + 그 티어 일반 +0 장비 7칸, 내 갈래의 2차 전직 스킬(각성)과 1·2차 패시브. 3차 스킬·유물·도감·증강·제련·강화는 빠집니다`, R(pct(eq.damageMul)), R(pct(eq.healMul))]),
       ])}
       <ul class="plain small">
         <li>점수: 규칙·모드마다 따로, 처음 ${du.ratingStart}점. 매칭 경기만 점수가 바뀝니다(Elo, K=${du.eloK}, 편 평균 점수끼리 · 최저 ${du.ratingMin}점). 같은 두 계정끼리는 하루(한국 시간)에 <b>${du.repeatRatedPerDay}판</b>까지만 점수·전적이 바뀌고, 그다음 판부터는 바뀌지 않습니다.</li>
@@ -1442,10 +1522,10 @@ function pageWorld() {
   const bountyAt = ec.bountyByStreak.map((g, i) => [i, g]).filter(([, g]) => g > 0);
   const gwCard = `
     <section class="card" id="guild-war">
-      <h2 style="margin-top:0">${esc(gw.name)} ${gw.beta ? '<span class="chip">베타</span>' : ''} <span class="chip">매일 ${gwTimes}</span> <span class="chip">${gw.starters.base} 대 ${gw.starters.base}</span> <span class="chip">Lv${gw.minLevel}+</span> <span class="chip">한 판 ${gw.match.totalSec / 60}분</span></h2>
+      <h2 style="margin-top:0">${esc(gw.name)} ${gw.enabled === false ? '<span class="chip">잠시 닫힘</span>' : ''} ${gw.beta ? '<span class="chip">베타</span>' : ''} <span class="chip">매일 ${gwTimes}</span> <span class="chip">${gw.starters.base} 대 ${gw.starters.base}</span> <span class="chip">${fmtLevel(gw.minLevel)}+</span> <span class="chip">한 판 ${gw.match.totalSec / 60}분</span></h2>
       <p>매일 ${gwTimes}에 열리고, 길드전마다 따로 신청합니다. 길드 창의 「길드전」 탭에서 길드장·부길드장이 참가를 신청하고, 길드원은 <b>출전 희망</b>을 누릅니다. 두 길드가 <b>${esc(rift.name)}</b>(${rift.lanes.length}라인 전장)에서 일꾼과 함께 라인을 밀고, 판 안에서 레벨·골드·아이템을 키워 <b>상대 ${esc(sn.nexus)}를 먼저 깨면</b> 이깁니다. 보상은 없고 결과와 길드전 점수만 남습니다.</p>
       ${table(['시각(길드전 시작 기준)', '하는 일'], [
-        tr([`앞 길드전이 끝난 뒤 ~ ${off(gw.clock.closeOff)}`, '참가 신청 · 출전 희망(조건: Lv' + gw.minLevel + ' 이상, 그 길드에 가입한 지 ' + gw.memberMinHours + '시간 이상, 길드전마다 한 계정 한 캐릭터)']),
+        tr([`앞 길드전이 끝난 뒤 ~ ${off(gw.clock.closeOff)}`, '참가 신청 · 출전 희망(조건: ' + fmtLevel(gw.minLevel) + ' 이상, 그 길드에 가입한 지 ' + gw.memberMinHours + '시간 이상, 길드전마다 한 계정 한 캐릭터)']),
         tr([off(gw.clock.closeOff), '마감 · 대진 발표(길드전 점수가 가까운 길드끼리, 바로 앞 길드전 상대는 피함). 짝이 없는 길드는 쉬고 다음 길드전에서 먼저 짝지어집니다']),
         tr([`~ ${off(gw.clock.readyOff)}`, `명단(선발 · 교대 ${gw.subs}명 · 지휘관)과 인원 제안`]),
         tr([off(gw.clock.readyOff), '출전 확인 — 명단에 든 사람은 「입장 준비」를 누릅니다']),
@@ -1506,7 +1586,7 @@ function pageWorld() {
   const fwar = D.factionWar;
   const fwCard = `
     <section class="card" id="faction-war">
-      <h2 style="margin-top:0">${esc(fwar.name)} <span class="chip">매일 ${hm(fwar.startMin)}</span> <span class="chip">인원 제한 없음</span> <span class="chip">이긴 팀 젬 ${fwar.winGems}개</span></h2>
+      <h2 style="margin-top:0">${esc(fwar.name)} ${fwar.enabled === false ? '<span class="chip">잠시 닫힘</span>' : ''} <span class="chip">매일 ${hm(fwar.startMin)}</span> <span class="chip">인원 제한 없음</span> <span class="chip">이긴 팀 젬 ${fwar.winGems}개</span></h2>
       <p>기본으로 매일 ${hm(fwar.startMin)}에 열리는 서버 전체 PvP입니다(운영 사정에 따라 시각·보상이 바뀔 수 있고, 지금 값은 게임 안 「${esc(fwar.name)}」 카드에 나옵니다). 화면 왼쪽 아래 「${esc(fwar.name)}」를 눌러 <b>누구나</b> 신청합니다(레벨 제한 없음, 한 계정에 한 캐릭터). 신청한 사람을 전투력으로 반씩 나눠 <b>${esc(fwar.teamName.a)}</b>과 <b>${esc(fwar.teamName.b)}</b>으로 싸우고, 이긴 팀은 판에 들어온 사람 <b>모두</b> 젬 ${fwar.winGems}개를 받습니다(접속이 끊겼으면 우편).</p>
       ${table(['시각', '하는 일'], [
         tr([`~ ${hm(fwar.startMin + fwar.closeOff)}`, '신청 · 취소']),
@@ -1527,7 +1607,7 @@ function pageWorld() {
   const guildRankCard = `
     <section class="card" id="guild-rank">
       <h2 style="margin-top:0">길드 점수·랭킹 일일 보상 <span class="chip">매일 0시(한국 시간)</span> <span class="chip">우편 + 길드 금고</span></h2>
-      <p>길드원이 아래 활동을 하면 <b>오늘 길드 점수</b>가 쌓입니다. 메뉴(ESC) › 랭킹 › 길드 랭킹은 <b>오늘 길드 점수 → 길드원 레벨 합 → 인원 → 이름</b> 순입니다. 매일 0시에 그날 점수 순위로 아래 보상을 <b>길드원 모두</b>에게 우편으로, ${esc(gr.coinName)}는 <b>길드 금고</b>로 보낸 뒤 점수는 0부터 다시 셉니다. 점수가 0인 길드는 받지 않습니다.</p>
+      <p>길드원이 아래 활동을 하면 <b>오늘 길드 점수</b>가 쌓입니다. 메뉴(ESC) › 랭킹 › 길드 랭킹은 <b>오늘 길드 점수 → 길드원 레벨 합 → 인원 → 이름</b> 순입니다. 매일 0시에 그날 점수 순위로 아래 보상을 <b>길드원 모두</b>에게 우편으로, ${esc(gr.coinName)}는 <b>길드 금고</b>로 보낸 뒤 점수는 0부터 다시 셉니다. 점수가 0인 길드는 받지 않습니다. 강화서는 우편을 받은 캐릭터에 귀속되고, 유물 소환권은 계정 창고에 넣을 수 있습니다.</p>
       ${table(['순위', { t: '베리', c: 'r' }, '아이템(우편)', { t: esc(gr.coinName), c: 'r' }], gr.rewards.map((r) => tr([`<b>${r.from === r.to ? `${r.from}위` : `${r.from}~${r.to}위`}</b>`, R(fmt(r.gold)), r.items.map((i) => `${itemLink(i.itemId)} ×${i.qty}`).join(' '), R(fmt(r.coins))])))}
       <h3>길드 점수 얻는 법 <span class="chip">레벨은 소수점 버림</span></h3>
       ${table(['활동', '점수'], [
@@ -1582,29 +1662,35 @@ function pageWorld() {
   const tv = D.tavern;
   const tvTier = (id) => tv.tiers.find((t) => t.id === id);
   const tvChip = (id) => `<span class="chip" style="color:${tvTier(id).color}">${esc(tvTier(id).name)}</span>`;
-  const tvReward = (r) => `${r.exp ? `경험치 ${fmt(r.exp)}<div class="muted small">` : '<div>'}${fmt(r.gold)} 베리</div>`;
-  const tvItems = (t) => t.items.map((i) => `${esc(M.items.get(i.itemId)?.name ?? i.itemId)} ×${i.qty}`).join(' · ');
+  const tvItemText = (list) => list.map((i) => `${esc(M.items.get(i.itemId)?.name ?? i.itemId)} ×${i.qty}`).join(' · ');
+  const tvLevelItem = (i) => (tv.levelItems ?? []).includes(i.itemId);
+  const tvReward = (r) => {
+    const lv = r.items.filter(tvLevelItem);
+    return `${r.exp ? `경험치 ${fmt(r.exp)}<div class="muted small">` : '<div>'}${fmt(r.gold)} 베리</div>${lv.length ? `<div class="muted small">${tvItemText(lv)}</div>` : ''}`;
+  };
+  const tvItems = (t) => tvItemText(t.items.filter((i) => !tvLevelItem(i)));
+  const tvHigh = tv.levelItems ? ' 강화서·유물 소환권은 난이도와 수락 레벨에 따라 아래 표처럼 늘어납니다.' : '';
   const tavernCard = `
     <section class="card" id="tavern">
-      <h2 style="margin-top:0">선술집 의뢰 <span class="chip">노을마을 선술집 안 · ${esc(tv.hall)}</span> <span class="chip">${tv.rotateHours}시간마다 교체</span></h2>
-      <p>노을마을 선술집 정문에서 F를 눌러 안으로 들어가, <b>${esc(tv.broker)}</b>에게 말을 걸면 의뢰 게시판이 열립니다. 의뢰는 한국 시간 0시부터 <b>${tv.rotateHours}시간마다</b>(0·4·8·12·16·20시) 새로 들어옵니다. 보상은 모두 <b>받는 캐릭터의 레벨</b> 기준이고, 경험치에는 경험치 이벤트·사료 같은 경험치 배율이 붙지 않습니다(만렙은 경험치 없음).</p>
+      <h2 style="margin-top:0">선술집 의뢰 <span class="chip">메뉴에서 열기</span> <span class="chip">${tv.rotateHours}시간마다 교체</span></h2>
+      <p>메뉴의 「선술집 의뢰」에서 어디서나 의뢰를 받을 수 있습니다. 노을마을 선술집 <b>${esc(tv.hall)}</b>에 들렀다면 <b>${esc(tv.broker)}</b>에게 말을 걸어도 같은 게시판이 열립니다. 의뢰는 한국 시간 0시부터 <b>${tv.rotateHours}시간마다</b>(0·4·8·12·16·20시) 새로 들어옵니다. 보상은 모두 <b>받는 캐릭터의 레벨</b> 기준입니다. 경험치는 난이도와 상관없이 캐릭터마다 <b>하루(한국 시간) 첫 ${tv.xpSlots.length}건</b>에만 그 레벨 하루 의뢰 경험치의 ${tv.xpSlots.map((x) => pct(x)).join('·')}를 차례로 주고, 그 뒤 완료는 경험치가 없습니다(경험치 이벤트·사료 배율 없음, 만렙은 경험치 없음).</p>
       <h3>개인 의뢰 <span class="chip">캐릭터마다 ${tv.personalCount}개</span> <span class="chip">동시에 ${tv.maxActive}개까지</span></h3>
       <ul class="plain small">
         <li>캐릭터마다 다른 의뢰 ${tv.personalCount}개가 게시판에 붙습니다. 목표는 <b>내 레벨에 맞는 사냥터</b>의 몬스터·정예·섬 보스 처치이고, 지옥 의뢰는 레이드 클리어를 요구하기도 합니다.</li>
         <li>한 의뢰는 교체 시간마다 한 번만 받을 수 있습니다. 받은 의뢰는 교체 뒤에도 남아 있어 천천히 깨도 되고, 포기하면 그 칸은 이번 시간대에 다시 받을 수 없습니다.</li>
-        <li>목표를 채운 뒤 선술집에서 「완료」를 눌러야 보상이 들어옵니다.</li>
+        <li>목표를 채우면 메뉴의 「선술집 의뢰」에서 「완료」를 눌러 보상을 받을 수 있습니다. 선술집으로 돌아갈 필요는 없습니다.</li>
       </ul>
-      ${table(['난이도', { t: '등장 비율', c: 'r' }, { t: '경험치(보통 대비)', c: 'r' }, { t: esc(D.gems.name), c: 'r' }, { t: '루비', c: 'r' }, '아이템'], tv.tiers.map((t) => tr([tvChip(t.id), R(pct(t.share)), R(`×${t.expMul}`), R(t.gems), R(t.ruby), tvItems(t)])))}
+      ${table(['난이도', { t: '등장 비율', c: 'r' }, { t: esc(D.gems.name), c: 'r' }, { t: '루비', c: 'r' }, '아이템'], tv.tiers.map((t) => tr([tvChip(t.id), R(pct(t.share)), R(t.gems), R(t.ruby), tvItems(t)])))}
       <p class="muted small" style="margin-top:8px">루비는 난이도별 고정이고 <a href="#/drops#ruby">하루 무료 루비 상한</a>(계정 합산 ${D.ruby.dailyCap}개) 안에서 들어옵니다. 상한을 채운 뒤에는 루비 없이 나머지 보상만 받습니다.</p>
-      <p class="muted small" style="margin-top:8px">보통 의뢰 한 장은 그 레벨 처음(0%)부터 아래 표의 레벨 수만큼 오르는 경험치를 줍니다. 물약은 내 레벨 사냥터 등급의 회복·마나 물약으로 나옵니다(위 표는 Lv1 기준 이름).</p>
-      <h3>레벨별 보상 예시 (경험치 · 베리)</h3>
-      ${table(['레벨 (사냥터)', { t: '보통 = 레벨', c: 'r' }, ...tv.tiers.map((t) => ({ t: tvChip(t.id), c: 'r' }))], tv.levels.map((l) => tr([`<b>Lv${l.level}</b><div class="muted small">${esc(l.island)}</div>`, R(`${Math.round(l.normalLevels * 100) / 100}레벨`), ...l.rewards.map((r) => R(tvReward(r)))])))}
+      <p class="muted small" style="margin-top:8px">아래 표의 경험치는 그날 첫 완료 기준입니다. 물약은 내 레벨 사냥터 등급의 회복·마나 물약으로 나옵니다(위 표는 ${fmtLevel(1)} 기준 이름).${tvHigh}</p>
+      <h3>레벨별 보상 예시 (경험치 · 베리 · 강화서 · 유물 소환권)</h3>
+      ${table(['레벨 (사냥터)', { t: '하루 의뢰 경험치', c: 'r' }, ...tv.tiers.map((t) => ({ t: tvChip(t.id), c: 'r' }))], tv.levels.map((l) => tr([`<b>${fmtLevel(l.level)}</b><div class="muted small">${esc(l.island)}</div>`, R(l.dailyExp ? fmt(l.dailyExp) : '—'), ...l.rewards.map((r) => R(tvReward(r)))])))}
     </section>`;
   const cq = D.catQuests;
   const catQuests = cq.ids.map((id) => M.quests.get(id)).filter(Boolean);
   const catCard = `
     <section class="card" id="cat-quests">
-      <h2 style="margin-top:0">고양이 의뢰 <span class="chip">${esc(cq.hall)} · ${esc(cq.npc)}</span> <span class="chip">Lv${catQuests[0]?.minLevel ?? 1}부터</span> <span class="chip">곁가지 ${catQuests.length}개 · 한 번씩</span></h2>
+      <h2 style="margin-top:0">고양이 의뢰 <span class="chip">${esc(cq.hall)} · ${esc(cq.npc)}</span> <span class="chip">${fmtLevel(catQuests[0]?.minLevel ?? 1)}부터</span> <span class="chip">곁가지 ${catQuests.length}개 · 한 번씩</span></h2>
       <p>${esc(cq.hall)} 술대 위에 앉은 <b>${esc(cq.npc)}</b>가 주는 곁가지 퀘스트입니다. 앞 의뢰를 끝내야 다음 의뢰를 받고, 하나씩 한 번만 할 수 있습니다.</p>
       ${questTable(catQuests)}
     </section>`;
@@ -1619,10 +1705,10 @@ function pageWorld() {
   const questLineCard = `
     <section class="card" id="quest-lines">
       <h2 style="margin-top:0">레이드로 이끄는 곁가지 퀘스트</h2>
-      ${call ? `<h3>${esc(call.name)} <span class="chip">${esc(islandName(call.island))} · ${esc(call.npc)}</span> <span class="chip">Lv${call.minLevel}부터</span></h3>
+      ${call ? `<h3>${esc(call.name)} <span class="chip">${esc(islandName(call.island))} · ${esc(call.npc)}</span> <span class="chip">${fmtLevel(call.minLevel)}부터</span></h3>
       <p class="small">첫 레이드에 들 만한 때 받는 곁가지 퀘스트입니다. ${esc(D.village.name)}으로 돌아가 ${callRaid ? `레이드 <a href="#/world#raid-${esc(callRaid.id)}">${esc(callRaid.name)}</a>의 보스 ` : ''}${mobLink(callBoss)}를 쓰러뜨리면 완료됩니다.</p>
       ${questTable([call])}` : ''}
-      ${bAll.length ? `<h3 style="margin-top:14px">성역 토벌 의뢰 <span class="chip">${esc(islandName(bAll[0].island))} · ${esc(bAll[0].npc)}</span> <span class="chip">Lv${Math.min(...bAll.map((q) => q.minLevel))}~${Math.max(...bAll.map((q) => q.minLevel))}</span></h3>
+      ${bAll.length ? `<h3 style="margin-top:14px">성역 토벌 의뢰 <span class="chip">${esc(islandName(bAll[0].island))} · ${esc(bAll[0].npc)}</span> <span class="chip">${levelRange(Math.min(...bAll.map((q) => q.minLevel)), Math.max(...bAll.map((q) => q.minLevel)), "Lv", "~")}</span></h3>
       <p class="small">레이드 줄기 ${bRaid.length}개(레이드 보스 토벌 · 파티로)와 사냥 줄기 ${bHunt.length}개(혼자도 됨)가 따로 이어집니다. 앞 의뢰를 끝내야 다음 의뢰를 받습니다.</p>
       <details><summary>레이드 줄기 ${bRaid.length}개</summary>${questTable(bRaid)}</details>
       <details style="margin-top:8px"><summary>사냥 줄기 ${bHunt.length}개</summary>${questTable(bHunt)}</details>` : ''}
@@ -1635,10 +1721,17 @@ function pageWorld() {
   const lfFish = () => lf.fish.map((f) => tr([`<b>${itemLink(f.id)}</b>`, `<span class="rar-${f.grade}">${GRADE_KO[f.grade]}</span>`, ...f.pct.map((p) => R(p > 0 ? `${Math.round(p * 100) / 100}%` : '—')), R(won(f.price))]));
   const lfNodes = (kind) => lf.nodes.filter((n) => n.kind === kind).map((n) => tr([`<b>${esc(n.name)}</b>`, R(`Lv${n.lv}`), R(`${100 - n.rare - n.epic}%`), R(`${n.rare}%`), R(`${n.epic}%`), R(n.exp)]));
   const won = (v) => `${fmt(v)} 베리`;
+  // 언덕(hills)·집(homes)이 켜진 빌드: 광산·나무는 나루 건너 언덕, 농사는 숲 동네 내 집 마당(옛 농장 부지·업그레이드 없음)
+  const lfVillage = esc(lf.islands.village), lfMine = esc(lf.islands.mine), lfFarm = esc(lf.islands.farm), lfCove = esc(lf.islands.cove);
+  const yardStage = D.homes?.stages.find((s) => s.plotCells > 0)?.stage;
+  const lfWhere = D.hills || D.homes
+    ? `${D.hills ? `광산·나무 베기는 <b>${lfVillage}</b> 나루의 「${esc(D.hills.from.door)}」로 건너가는 <a href="#/hills"><b>${lfMine}</b></a>` : `광산은 <b>${lfVillage}</b> 동쪽 광장 이정표에서 북쪽 갱도로 가는 <b>${lfMine}</b>`}, ${D.homes ? `농사는 ${lfVillage} 동쪽 문 「${esc(D.homes.from.door)}」 너머 <a href="#/homes#yard"><b>${lfFarm}</b>의 내 집 마당</a>` : `농사는 ${lfVillage} 동쪽 문 너머 <b>${lfFarm}</b>`}, 낚시는 마을 남쪽 <b>${lfCove}</b>(물가·잔교·바위 여울)과 강가에서 합니다.`
+    : `<b>${lfVillage}</b> 동쪽 광장 이정표에서 북쪽 갱도 → <b>${lfMine}</b>, 동쪽 문 → <b>${lfFarm}</b>으로 가고, 낚시는 마을 남쪽 <b>${lfCove}</b>(물가·잔교·바위 여울)과 강가에서 합니다.`;
   const lifeCard = `
     <section class="card" id="life">
-      <h2 style="margin-top:0">생활 — 농사·광산·낚시 <span class="chip">${esc(lf.islands.village)} 동쪽 거리</span> <span class="chip">Lv${lf.unlockLevel}부터</span> <span class="chip">콘텐츠마다 생활 Lv${lf.maxLevel}까지</span></h2>
-      <p><b>${esc(lf.islands.village)}</b> 동쪽 광장 이정표에서 북쪽 갱도 → <b>${esc(lf.islands.mine)}</b>, 동쪽 문 → <b>${esc(lf.islands.farm)}</b>으로 가고, 낚시는 마을 남쪽 <b>${esc(lf.islands.cove)}</b>(물가·잔교·바위 여울)과 강가에서 합니다. 모두 <b>직접 가서 하는</b> 콘텐츠입니다 — 떠나 있거나 접속하지 않으면 아무것도 쌓이지 않습니다. 행동 1회마다 자원·작물이 정한 생활 경험치가 들어오고(유물 경험치 보너스만 곱함), 생활 Lv1→${lf.maxLevel}에는 ${fmt(lf.totalExp)}이 듭니다(Lv L→L+1 = ${lf.expStep}×L, 농사는 그 ${lf.farmExpMul}배). 하루 약 1시간씩 하면 약 100일입니다. <a href="#/drops#cash-shop">모험가 월정액</a> 중에는 생활 경험치 +${pct(D.cashShop.supporter.lifeExpBonus)}(다른 보너스와 더함)와 생활 가방 ${D.cashShop.supporter.lifeBagSlots}칸이 붙습니다.</p>
+      <h2 style="margin-top:0">생활 — 농사·광산·낚시${D.hills ? '' : ` <span class="chip">${esc(lf.islands.village)} 동쪽 거리</span>`} <span class="chip">${fmtLevel(lf.unlockLevel)}부터</span> <span class="chip">콘텐츠마다 생활 Lv${lf.maxLevel}까지</span></h2>
+      <p>${lfWhere} 모두 <b>직접 가서 하는</b> 콘텐츠입니다 — 떠나 있거나 접속하지 않으면 아무것도 쌓이지 않습니다. 행동 1회마다 자원·작물이 정한 생활 경험치가 들어오고(유물 경험치 보너스만 곱함), 생활 Lv1→${lf.maxLevel}에는 광산 ${fmt(lf.totalExp.mine)} · 낚시 ${fmt(lf.totalExp.fish)} · 농사 ${fmt(lf.totalExp.farm)}이 듭니다. <a href="#/drops#cash-shop">모험가 월정액</a> 중에는 생활 경험치 +${pct(D.cashShop.supporter.lifeExpBonus)}(다른 보너스와 더함)와 생활 가방 ${D.cashShop.supporter.lifeBagSlots}칸이 붙습니다.</p>
+      ${D.hills ? `<p class="small">나무 베기·돌무더기·언덕 광맥 표는 <a href="#/hills">${esc(D.hills.name)}</a>에 있습니다.</p>` : ''}
       <div class="grid g2">
         <div class="card"><h3>광산 <span class="chip">곡괭이 ${lf.mineSec}초</span></h3>
           <p class="small">가방에 <b>곡괭이</b>가 있어야 캘 수 있습니다(가장 높은 단계가 저절로 쓰임). 광맥 곁에서 F. ${lf.mineSec}초 채널(숙련으로 짧아짐) 동안 자리를 지키면 광석이 들어오고 광맥은 사라졌다가 <b>${lf.mineRespawnSec}초</b> 뒤 같은 자리에 다시 생깁니다. 여럿이 같은 광맥을 캐면 먼저 끝낸 사람 것입니다.</p>
@@ -1655,14 +1748,15 @@ function pageWorld() {
           ${table(['낚싯대', { t: '단계', c: 'r' }, { t: '행운', c: 'r' }, { t: '입질 대기', c: 'r' }, '살 조건(누적)', { t: '값', c: 'r' }], lfTools('fish'))}
         </div>
       </div>
-      <h3>농사 <span class="chip">내 농장 · 부지 ${won(lf.farm.lotPrice)}</span> <span class="chip">풍작 ${lf.farm.bumperBase}% = 2배</span></h3>
-      <p class="small">${esc(lf.islands.farm)} 관리인에게 <b>부지</b>를 사면 동쪽 울타리 문 너머 <b>${esc(lf.islands.lot)}</b>(캐릭터마다 하나)이 생깁니다. 관리인에게 산 씨앗을 생활 창에서 손에 들고 빈 밭 칸에 F로 심고, 다 자라면(칸이 황금빛) F로 거둡니다. 자라는 동안은 다른 일을 보셔도 됩니다(심은 시각 기준).</p>
+      ${D.homes ? `<h3>농사 <span class="chip">내 집 마당 · 집 ${fmt(yardStage)}단계부터</span> <span class="chip">한 칸 씨앗 ${fmt(D.homes.farmBundle)}개</span> <span class="chip">풍작 ${lf.farm.bumperBase}% = 2배</span></h3>
+      <p class="small">${lfFarm} 광장의 농장 관리인에게 씨앗을 삽니다. 집을 ${fmt(yardStage)}단계까지 올리면 마당에 밭을 놓고, 빈 밭 칸에 F로 심고 다 자라면(칸이 황금빛) F로 거둡니다. 한 칸에 씨앗 ${fmt(D.homes.farmBundle)}개를 함께 심고 그만큼 거둡니다. 밭 칸 수는 <a href="#/homes#yard">집 단계</a>를 따릅니다. 자라는 동안은 다른 일을 보셔도 됩니다(심은 시각 기준).</p>` : `<h3>농사 <span class="chip">내 농장 · 부지 ${won(lf.farm.lotPrice)}</span> <span class="chip">풍작 ${lf.farm.bumperBase}% = 2배</span></h3>
+      <p class="small">${esc(lf.islands.farm)} 관리인에게 <b>부지</b>를 사면 동쪽 울타리 문 너머 <b>${esc(lf.islands.lot)}</b>(캐릭터마다 하나)이 생깁니다. 관리인에게 산 씨앗을 생활 창에서 손에 들고 빈 밭 칸에 F로 심고, 다 자라면(칸이 황금빛) F로 거둡니다. 자라는 동안은 다른 일을 보셔도 됩니다(심은 시각 기준).</p>`}
       ${table(['작물', '씨앗', { t: '농사 Lv', c: 'r' }, { t: '씨앗 값', c: 'r' }, { t: '자라는 시간', c: 'r' }, '수확물', { t: 'EXP', c: 'r' }], lf.crops.map((c) => tr([`<b>${esc(c.name)}</b>`, itemLink(c.seed), R(c.lv), R(won(c.seedPrice)), R(`${c.growMin}분`), itemLink(c.item), R(c.exp)])))}
       <ul class="plain small">
-        <li><b>밭 넓히기</b>: ${lf.farm.sizes.map((s, i) => `${s}×${s}${i < lf.farm.sizePrices.length ? ` → ${won(lf.farm.sizePrices[i])}` : ''}`).join(' · ')}</li>
+        ${D.homes ? `<li><b>${itemLink(D.tractor.id)}</b>(농장 관리인 ${won(D.tractor.price)}, 집 ${fmt(yardStage)}단계부터): 가방에 있으면 내 땅에 세워 두고 F로 탑니다. 타면 이동 속도 ×${D.tractor.speedMul}, 지나가는 길의 내 마당 다 자란 작물을 바로 거둡니다(거두기 한 번과 보상이 같음). ${tractorVillages().map(esc).join('·')}에서 몰 수 있고, 다른 한 사람이 뒷자리에 함께 탑니다. 운전석에서 경적을 울릴 수 있습니다.</li>` : `<li><b>밭 넓히기</b>: ${lf.farm.sizes.map((s, i) => `${s}×${s}${i < lf.farm.sizePrices.length ? ` → ${won(lf.farm.sizePrices[i])}` : ''}`).join(' · ')}</li>
         <li><b>토양 개량</b>(단계당 성장 +${lf.farm.soilPct}%): ${lf.farm.soilPrices.map(won).join(' · ')}</li>
         <li><b>허수아비</b>(단계당 수확량 +${lf.farm.scarePct}%): ${lf.farm.scarePrices.map(won).join(' · ')}</li>
-        <li><b>${itemLink(D.tractor.id)}</b>(농장 관리인 ${won(D.tractor.price)}): 가방에 있으면 내 농장 밭 옆에 세워 두고 F로 탑니다. 타면 이동 속도 ×${D.tractor.speedMul}, 지나가는 길의 다 자란 작물을 바로 거둡니다(거두기 한 번과 보상이 같음). ${D.tractor.villages.map(esc).join('·')}으로 몰고 나가 돌아다닐 수 있고, 마을에서는 다른 한 사람이 뒷자리에 함께 탑니다(내 농장 안은 혼자). 운전석에서 경적을 울릴 수 있습니다.</li>
+        <li><b>${itemLink(D.tractor.id)}</b>(농장 관리인 ${won(D.tractor.price)}): 가방에 있으면 내 농장 밭 옆에 세워 두고 F로 탑니다. 타면 이동 속도 ×${D.tractor.speedMul}, 지나가는 길의 다 자란 작물을 바로 거둡니다(거두기 한 번과 보상이 같음). ${D.tractor.villages.map(esc).join('·')}으로 몰고 나가 돌아다닐 수 있고, 마을에서는 다른 한 사람이 뒷자리에 함께 탑니다(내 농장 안은 혼자). 운전석에서 경적을 울릴 수 있습니다.</li>`}
       </ul>
       <h3>포인트 <span class="chip">생활 레벨 − 1 · 만렙 ${lf.pointsAtMax}점</span> <span class="chip">스탯마다 ${lf.statMax}까지</span></h3>
       <ul class="plain small">
@@ -1670,24 +1764,24 @@ function pageWorld() {
         <li><b>${esc(lf.stats[1].name)}</b>: 포인트당 채굴·입질 대기·작물 성장 시간 −${lf.speedPct}%</li>
         <li><b>${esc(lf.stats[2].name)}</b>: 포인트당 희귀 +${lf.luckRarePp}%p · 영웅 +${lf.luckEpicPp}%p(광산·낚시) · 풍작 +${lf.luckBumperPp}%p(농사)</li>
         <li><b>초기화</b>: 생활 창(Z)에서 농사·광산·낚시마다 따로, 나눈 포인트를 모두 되돌립니다(${esc(D.gems.name)} ${lf.respecGems}개).</li>
-        <li>행동 1회마다 <b>${itemLink(lf.rare.itemId)}</b>이 ${pct(lf.rare.chance)} × (생활 Lv ÷ ${lf.maxLevel}) 확률로 나옵니다(서버 전체 주 1개 꼴).</li>
+        <li>행동 1회마다 <b>${itemLink(lf.rare.itemId)}</b>이 ${pct(lf.rare.chance)} × (생활 Lv ÷ ${lf.maxLevel}) 확률로 나옵니다.</li>
       </ul>
       <h3>조합법 <span class="chip">${esc(lf.islands.farm)} 요리사 · ${esc(lf.islands.mine)} 광부 반장</span> <span class="chip">한 번에 ${lf.craftMax}묶음까지</span></h3>
       <p class="small">요리사에게서는 물고기·작물로 음식(최종 공격력·최대 HP·경험치·베리를 한동안 올려 주는 버프, 같은 종류는 효과가 큰 쪽만)을, 광부 반장에게서는 광석과 베리로 다음 단계 곡괭이를 만듭니다.</p>
-      ${table(['요리', '재료 → 결과', '효과'], lf.recipes.filter((r) => r.role === 'cook').map((r) => { const f = (D.items.find((it) => it.id === r.output.itemId) || {}).food || {}; return tr([`<b>${esc(r.name)}</b>`, lfRecipe(r), `${[f.atk ? `최종 공격력 +${f.atk}%` : '', f.hp ? `최대 HP +${f.hp}%` : '', f.exp ? `경험치 +${f.exp}%` : '', f.gold ? `베리 +${f.gold}%` : ''].filter(Boolean).join(' · ')} · ${f.min}분`]); }))}
+      ${table(['요리', '재료 → 결과', '효과'], lf.recipes.filter((r) => r.role === 'cook').map((r) => { const f = (D.items.find((it) => it.id === r.output.itemId) || {}).food || {}; return tr([`<b>${esc(r.name)}</b>`, lfRecipe(r), `${[f.atk ? `최종 공격력 +${f.atk}%` : '', f.hp ? `최대 HP +${f.hp}%` : '', f.exp ? `경험치 +${f.exp}%(생활 제외)` : '', f.gold ? `베리 +${f.gold}%` : ''].filter(Boolean).join(' · ')} · ${f.min}분`]); }))}
       ${table(['곡괭이 제작', '재료 → 결과'], lf.recipes.filter((r) => r.role === 'smelter').map((r) => tr([`<b>${esc(r.name)}</b>`, lfRecipe(r)])))}
     </section>`;
   const pr = D.prologue;
   const prologueCard = `
     <section class="card" id="prologue">
       <h2 style="margin-top:0">서막 — 황혼에 오른 자 <span class="chip accent">새 캐릭터 첫 입장</span> <span class="chip">${esc(pr.island)}</span> <span class="chip">건너뛸 수 있음</span></h2>
-      <p>새로 만든 캐릭터는 노을마을이 아니라 <b>${esc(pr.island)}</b>에서 시작합니다. 기억을 잃기 전의 자신 — <b>Lv${pr.level} · 3차 전직 · ${esc(pr.gear.setName)} 세트 에픽 +${pr.gear.enh}</b> — 으로 홀로 ${esc(pr.boss.name)}와 싸우고, 반드시 집니다. 패배 뒤에는 본래의 몸(Lv1)으로 노을마을 부두에서 깨어나고, 깨어나는 컷신이 끝나면 하린의 배로 곧장 태초마을에 닿아 첫 사냥 퀘스트 「해안의 무덤 거미」를 받은 채 모험이 시작됩니다.</p>
+      <p>새로 만든 캐릭터는 노을마을이 아니라 <b>${esc(pr.island)}</b>에서 시작합니다. 기억을 잃기 전의 자신 — <b>${fmtLevel(pr.level)} · 3차 전직 · ${esc(pr.gear.setName)} 세트 에픽 +${pr.gear.enh}</b> — 으로 홀로 ${esc(pr.boss.name)}와 싸우고, 반드시 집니다. 패배 뒤에는 본래의 몸(${fmtLevel(1)})으로 노을마을 부두에서 깨어나고, 깨어나는 컷신이 끝나면 하린의 배로 곧장 태초마을에 닿아 첫 사냥 퀘스트 「해안의 무덤 거미」를 받은 채 모험이 시작됩니다.</p>
       <ul class="plain small">
         <li>빌린 3차 전직: ${pr.branches.map((b) => `${esc(b.className)} ${esc(b.branch)}`).join(' · ')}</li>
         <li>싸움은 보스 HP가 ${pr.defeatPct}% 아래로 떨어지거나 ${pr.fightSec}초가 지나면 끝나고 패배 컷신으로 넘어갑니다. 서막에서는 죽지 않고, 경험치·레벨 보상도 없습니다.</li>
         <li>서막 중에는 전투·가방·채팅만 됩니다(상점·퀘스트·섬 이동 불가). 빌린 장비와 물약은 서막이 끝나면 사라지고, 얻은 베리는 남습니다.</li>
         <li>도중에 접속이 끊기면 다음 입장 때 서막을 처음부터 다시 합니다. 화면 왼쪽 위 「서막 건너뛰기」로 언제든 건너뛸 수 있고, 건너뛴 서막은 다시 볼 수 없습니다.</li>
-        <li>서막을 치르는 동안에는 접속 알림·접속자 목록·친구 접속·랭킹에 나오지 않습니다. 서막이 끝나 Lv1로 들어올 때 접속 알림이 한 번 나갑니다.</li>
+        <li>서막을 치르는 동안에는 접속 알림·접속자 목록·친구 접속·랭킹에 나오지 않습니다. 서막이 끝나 ${fmtLevel(1)}로 들어올 때 접속 알림이 한 번 나갑니다.</li>
         <li>노을마을 도입 퀘스트(노을이 머무는 항구 · 모닥불가 두 사람 · 태초마을로 가는 배)와 태초마을의 표류자는 보상(베리·경험치·물약·귀환 두루마리·첫 무기)과 함께 끝난 것으로 칩니다. 첫 무기(희귀 · 귀속)는 무기 칸이 비어 있으면 바로 장착됩니다.</li>
       </ul>
       <h3>스토리 컷신</h3>
@@ -1699,7 +1793,7 @@ function pageWorld() {
     <section class="card" id="training">
       <h2 style="margin-top:0">${esc(tg.name)} <span class="chip">누구나 · 레벨 제한 없음</span> <span class="chip">DPS 측정</span></h2>
       <p>어느 섬의 뱃사공에게서든 목록 맨 끝의 「훈련장」으로 건너갑니다. 허수아비는 움직이지도 반격하지도 않고, HP가 바닥나도 그 자리에서 다시 가득 찹니다. 경험치·전리품·퀘스트 진행은 없습니다.</p>
-      ${table(['허수아비', '판정', { t: '레벨', c: 'r' }, { t: 'HP', c: 'r' }], tg.dummies.map((d) => tr([`<b>${esc(d.name)}</b>`, d.boss ? '<b>보스</b>' : '일반', R(d.level), R(fmt(d.hp))])))}
+      ${table(['허수아비', '판정', { t: '레벨', c: 'r' }, { t: 'HP', c: 'r' }], tg.dummies.map((d) => tr([`<b>${esc(d.name)}</b>`, d.boss ? '<b>보스</b>' : '일반', R(levelValue(d.level)), R(fmt(d.hp))])))}
       <ul class="plain small" style="margin-top:12px">
         <li>허수아비를 때리면 화면 위쪽에 <b>DPS 측정판</b>이 뜹니다: DPS · 총 피해 · 시간 · 타격 수 · 치명타 비율 · 최고 한 방 · 최고 DPS.</li>
         <li>마지막으로 때린 뒤 ${tg.resetSec}초가 지나면 한 판이 끝나고 허수아비 HP가 다시 가득 찹니다. 다시 때리면 새 판이 시작됩니다.</li>
@@ -1723,36 +1817,38 @@ function pageWorld() {
         <div class="card">
           <h3>${esc(lvDg.name)}</h3>
           <ul class="plain small">
-            <li>경험치: 입장 레벨부터 <b>몇 레벨 오르는 만큼</b>을 줍니다(Lv100 위로는 한 레벨의 %, <b>Lv200부터는 하드캡</b>으로 크게 줄어듭니다). 구역마다 ${pct(dg.levelupWaveShare)}씩, 나머지는 최종 보스를 쓰러뜨릴 때 들어옵니다.</li>
-            <li>최종 보스 처치 때 ${itemLink(D.scrolls.id)} ${lvDg.scrollsPerBoss}장.</li>
+            <li>경험치: 입장 레벨마다 정해진 양을 줍니다(아래 표). 구역마다 ${pct(dg.levelupWaveShare)}씩, 나머지는 최종 보스를 쓰러뜨릴 때 들어옵니다.</li>
+            <li>최종 보스 처치 때 ${itemLink(D.scrolls.id)}, 본인·파티 평균 중 낮은 입장 레벨로 수량을 정합니다. 계정 첫 완주에 귀속 4장 추가, 하루 첫 3승 반복분은 거래 가능하고 이후 캐릭터 귀속입니다.</li>
             <li>몬스터 HP: 파티원 1명 늘 때마다 +${pct(lvDg.partyHpMul)}.</li>
           </ul>
-          ${table([{ t: '입장 레벨', c: 'r' }, { t: '한 번에 오르는 양', c: 'r' }], dg.levelup.map((l) => tr([R(`Lv${l.level}`), R(esc(l.text))])))}
+          ${table([{ t: '입장 레벨', c: 'r' }, { t: '한 번에 오르는 양', c: 'r' }], dg.levelup.map((l) => tr([R(`${fmtLevel(l.level)}`), R(esc(l.text))])))}
+          ${table([{ t: '강화서 기준 레벨', c: 'r' }, { t: '강화서', c: 'r' }, { t: '완주 베리', c: 'r' }], lvDg.crypt.map((c) => tr([R(`${fmtLevel(c.level)}`), R(`${fmt(c.scrolls)}장`), R(c.berry > 0 ? fmt(c.berry) : '—')])))}
         </div>
         ${trDg ? `<div class="card">
-          <h3>${esc(trDg.name)} <span class="chip">Lv${trDg.minLevel}+</span> <span class="chip">하루 ${trDg.dailyLimit}번</span> <span class="chip">힐러 필수</span></h3>
+          <h3>${esc(trDg.name)} <span class="chip">${fmtLevel(trDg.minLevel)}+</span> <span class="chip">계정당 하루 ${trDg.dailyLimit}번</span> <span class="chip">힐러 필수</span></h3>
           <ul class="plain small">
             <li><b>황금 저주</b>: 들어오고 ${trDg.curse.graceSec}초 뒤부터 끝날 때까지 1초마다 살아 있는 참가자 모두 최대 HP의 일정 비율을 잃습니다(보호막이 먼저 막고, 쓰러지면 사인 「황금 저주」). 구역별: ${trDg.curse.pcts.map((p, i) => `${i + 1}구역 ${fmt(p)}%`).join(' · ')}. 다음 구역으로 가는 길에서는 다음 구역 비율입니다.</li>
             <li>던전 안은 레이드 규칙이라 물약이 절반만 듣고 HP가 저절로 차지 않습니다. 물약만으로는 저주를 따라잡지 못해 <b>힐러의 치유·보호막</b>이 있어야 완주합니다.</li>
-            <li>보상은 <b>베리뿐</b>: 최종 보스가 아닌 구역마다 ${fmt(trDg.treasure.room)} 베리, 최종 보스 처치에 ${fmt(trDg.treasure.bossMin)}~${fmt(trDg.treasure.bossMax)} 베리 무작위(한 사람마다 따로) — 완주 합계 <b>${fmt(trDg.treasure.min)}~${fmt(trDg.treasure.max)} 베리</b>. 경험치·강화서는 없습니다.</li>
+            <li>보상은 <b>베리뿐</b>: 최종 보스가 아닌 구역마다 고정 베리, 최종 보스 처치에 무작위 베리(한 사람마다 따로). <b>입장한 파티의 평균 레벨</b>이 높을수록 많습니다(아래 표). 경험치·강화서는 없습니다.</li>
             <li>월정액 추가 입장은 레벨업 던전에만 쓰고, 보물 던전은 하루 ${trDg.dailyLimit}번 그대로입니다.</li>
             <li>몬스터 HP: 파티원 1명 늘 때마다 +${pct(trDg.partyHpMul)}.</li>
           </ul>
+          ${table([{ t: '파티 평균 레벨', c: 'r' }, { t: '구역마다', c: 'r' }, { t: '최종 보스', c: 'r' }, { t: '완주 합계', c: 'r' }], trDg.treasure.map((t) => tr([R(`${fmtLevel(t.level)}`), R(fmt(t.room)), R(`${fmt(t.bossMin)}~${fmt(t.bossMax)}`), R(`${fmt(t.min)}~${fmt(t.max)}`)])))}
         </div>` : ''}
       </div>
     </section>`;
   const hd = dg.hidden;
   const hiddenCard = `
     <section class="card" id="hidden">
-      <h2 style="margin-top:0">${esc(hd.name)} <span class="chip">Lv${hd.minLevel}+</span> <span class="chip">인원 제한 없음</span> <span class="chip">제한 시간 ${hd.timeLimitMin}분</span> <span class="chip">하루 횟수 제한 없음</span></h2>
-      <p>${hd.periodHours}시간에 한 번, 그 사이 무작위 때에 <b>필드 섬 어딘가</b>에 작은 입구(보랏빛 소용돌이 우물)가 열립니다. 서버 전체에 「히든 던전 입구가 열렸습니다」만 알리고 <b>자리는 알려 주지 않습니다</b> — 직접 찾아야 합니다. 마을·인스턴스 섬에는 열리지 않고, 채널마다 같은 자리에 섭니다.</p>
+      <h2 style="margin-top:0">${esc(hd.name)} <span class="chip">${fmtLevel(hd.minLevel)}+</span> <span class="chip">인원 제한 없음</span> <span class="chip">제한 시간 ${hd.timeLimitMin}분</span> <span class="chip">계정 하루 보상 2승</span></h2>
+      <p>${hd.periodHours}시간에 한 번, 그 사이 무작위 때에 <b>필드 섬 어딘가</b>에 작은 입구(보랏빛 소용돌이 우물)가 열립니다. 서버 전체에 <b>어느 섬인지</b> 알리고 자리는 알려 주지 않습니다 — 직접 찾아야 합니다. 마을·인스턴스 섬에는 열리지 않고, 채널마다 같은 자리에 섭니다.</p>
       <ul class="plain small">
-        <li>입구는 <b>${hd.lifetimeMin}분 동안</b> 열려 있습니다. 그동안 Lv${hd.minLevel} 이상이면 <b>누구나</b> 입구 곁에서 F(모바일은 「들어가기」)로 들어갑니다 — 파티·준비 확인·인원 제한이 없고, <b>모두 같은 던전</b>에 모입니다. 늦게 온 사람도 진행 중인 도전에 합류합니다(한 사람이 들어올 때마다 남은 몬스터 HP가 인원만큼 늘어납니다).</li>
+        <li>입구는 <b>${hd.lifetimeMin}분 동안</b> 열려 있습니다. 그동안 ${fmtLevel(hd.minLevel)} 이상이면 <b>누구나</b> 입구 곁에서 F(모바일은 「들어가기」)로 들어갑니다 — 파티·준비 확인·인원 제한이 없고, <b>모두 같은 던전</b>에 모입니다. 늦게 온 사람도 진행 중인 도전에 합류합니다(한 사람이 들어올 때마다 남은 몬스터 HP가 인원만큼 늘어납니다).</li>
         <li>한 캐릭터는 입구 하나에 한 번만 들어갑니다. ${hd.lifetimeMin}분이 지나거나 안의 도전이 끝나면(완주·전멸·모두 나감) 입구가 닫힙니다.</li>
         <li>안은 허공에 뜬 <b>공허의 군도</b>입니다 — 다리로 이어진 섬 넷을 차례로 지나며, 섬마다 기믹이 있습니다. 라이프 토큰 ${hd.lifeTokens}개 · 들어가고 ${hd.timeLimitMin}분이 지나면 보상 없이 나옵니다.
           <ol>${hd.rooms.map((r) => `<li><b>${esc(r.name)}</b> — ${esc(r.text)}</li>`).join('')}</ol></li>
         <li>난이도는 <b>${hd.refRaid}급</b>으로 파티 레벨과 상관없이 고정입니다. 최종 보스는 HP ${fmt(hd.bossHp)}·공격력 ${fmt(hd.bossAtk)}(6명부터 인원마다 HP가 늘어납니다)이고, 앞 섬 몬스터와 중간 보스도 그에 맞춰 강합니다.</li>
-        <li>보상은 <b>최종 보스를 쓰러뜨릴 때만</b>: 참가자마다 베리 레벨 × ${fmt(hd.goldPerLevel)} · ${hd.ores.map((o) => `${itemLink(o.itemId)} ${o.min === o.max ? o.min : `${o.min}~${o.max}`}개${o.chance < 1 ? `(${pct(o.chance)})` : ''}`).join(' · ')}. ${itemLink(hd.swordId)}은 <b>한 판에 한 번 ${pct(hd.swordChance)}</b>(${oneIn(hd.swordChance)}, 핫타임 드랍 배율 적용)로 굴려, 당첨되면 그 판 참가자 중 <b>무작위 한 명</b>이 받습니다. 구역 보상·경험치·강화서·젬·루비는 없습니다.</li>
+        <li>보상은 <b>최종 보스를 쓰러뜨릴 때만</b>: 참가자마다 베리 레벨 × ${fmt(hd.goldPerLevel)} · ${hd.ores.map((o) => `${itemLink(o.itemId)} ${o.min === o.max ? o.min : `${o.min}~${o.max}`}개${o.chance < 1 ? `(${pct(o.chance)})` : ''}`).join(' · ')}. ${itemLink(hd.swordId)}은 <b>한 판에 한 번 ${pct(hd.swordChance)}</b>(${oneIn(hd.swordChance)}, 핫타임 드랍 배율 적용)로 굴려, 당첨되면 보상 횟수가 남은 계정 중 <b>무작위 한 명</b>이 받습니다. 룬 직업의 개인 룬 확률은 ${pct(hd.runeChance ?? 0.17)}입니다. 룬 해금 때 계정당 한 번, 보상을 받은 승리 40회마다 희귀 룬 하나를 고릅니다.</li>
       </ul>
     </section>`;
   const so = D.social;
@@ -1765,9 +1861,9 @@ function pageWorld() {
   const socialCards = `
     <section class="card" id="exchange">
       <h2 style="margin-top:0">거래소 <span class="chip">수수료 ${ex.feePct}%</span> <span class="chip">동시 등록 ${ex.maxListings}개 (월정액 +${ex.supporterBonus})</span></h2>
-      <p>메뉴(ESC) › <b>거래소</b>에서 엽니다. 가방의 물건에 값을 붙여 올리면 누구나 사 갈 수 있고, 팔리면 값에서 수수료 ${ex.feePct}%를 뗀 베리가 판매자에게 들어갑니다(예: ${fmt(ex.example.price)} 베리 → ${fmt(ex.example.payout)} 베리). 판매자가 접속해 있지 않아도 팔리고, 대금은 다음에 들어올 때 받습니다.</p>
+      <p>메뉴(ESC) › <b>거래소</b>에서 엽니다. 가방의 물건에 값을 붙여 올리면 누구나 사 갈 수 있습니다. 판매할 때 받을 통화(베리·골드)를 고릅니다. 팔리면 값에서 수수료 ${ex.feePct}%를 뗀 대금이 판매자에게 들어갑니다(예: ${fmt(ex.example.price)} 베리 → ${fmt(ex.example.payout)} 베리). 판매자가 접속해 있지 않아도 팔리고, 대금은 다음에 들어올 때 받습니다.</p>
       <ul class="plain small">
-        <li>한 등록의 값은 최대 ${fmt(ex.priceMax)} 베리입니다. 귀속·잠금 아이템은 올릴 수 없습니다.</li>
+        <li>매물 하나의 값은 최대 ${fmt(ex.priceMax)}입니다(베리·골드). 귀속·잠금 아이템은 올릴 수 없습니다.</li>
         <li>캐릭터마다 동시에 ${ex.maxListings}개까지 올립니다. 모험가 월정액 중에는 +${ex.supporterBonus}개이고, 월정액이 끝나도 올려 둔 물건은 그대로입니다.</li>
         <li>거래 동향(팔린 기록)은 ${ex.salesKeepDays}일, 내 거래 기록은 ${ex.logKeepDays}일 동안 남습니다.</li>
         <li>대장장이는 거래소에서 살 수는 있지만 올릴 수는 없습니다.</li>
@@ -1816,7 +1912,7 @@ function pageWorld() {
       ${table([{ t: '순위', c: 'r' }, '이름', '직업'], hof.legends.map((l) => tr([R(`${l.rank}위`), `<b>${esc(l.name)}</b>`, `<a href="#/classes/${esc(l.classId)}">${esc(classOf(l.classId)?.name ?? l.classId)}</a>`])))}
       <h3 id="hall-lv300">${esc(hof.lv300.title)} 직업별 1~10위 <span class="chip">~${esc(hof.lv300.until)}</span></h3>
       <p>최고 레벨이 350으로 오르기 직전의 직업별 레벨 랭킹 1~10위가 노을마을 명예의 광장 북쪽 끝 명예의 전당 청동판에 새겨져 있습니다. 판마다 그 직업의 돌 조각상이 서 있습니다.</p>
-      ${table([{ t: '순위', c: 'r' }, ...Object.keys(hof.lv300.ranks).map((id) => `<a href="#/classes/${esc(id)}">${esc(classOf(id)?.name ?? id)}</a>`)], Array.from({ length: 10 }, (_, i) => tr([R(`${i + 1}위`), ...Object.values(hof.lv300.ranks).map((rows) => rows[i] ? `<b>${esc(rows[i].name)}</b> <span class="muted small">Lv${rows[i].level}</span>` : '—')])))}
+      ${table([{ t: '순위', c: 'r' }, ...Object.keys(hof.lv300.ranks).map((id) => `<a href="#/classes/${esc(id)}">${esc(classOf(id)?.name ?? id)}</a>`)], Array.from({ length: 10 }, (_, i) => tr([R(`${i + 1}위`), ...Object.values(hof.lv300.ranks).map((rows) => rows[i] ? `<b>${esc(rows[i].name)}</b> <span class="muted small">${fmtLevel(rows[i].level)}</span>` : '—')])))}
       <p class="muted small" style="margin-top:8px">이름의 X는 금칙어를 가린 글자입니다.</p>
     </section>`;
   const vg = D.village;
@@ -1854,12 +1950,195 @@ function pageWorld() {
           </ul></div>
       </div>
     </section>`;
-  const index = `<nav class="isl-index" aria-label="지역 바로가기">${D.islands.map((isl) => `<a href="#/world#isl-${isl.id}"><b>${esc(isl.name)}</b><span>${isl.hub ? "시작 마을" : `Lv${isl.levelRange[0]}~${isl.levelRange[1]}`}${isl.shopTiers.length ? ` · ${isl.shopTiers.map((t) => `T${t}`).join('·')}` : ''}</span></a>`).join('')}<a href="#/world#training"><b>${esc(tg.name)}</b><span>DPS 측정</span></a><a href="#/world#village"><b>${esc(vg.name)} 놀거리</b><span>폭죽 · 체스 · 오목 · 날씨</span></a></nav>`;
-  return `${head('지역·레이드', '지역(섬)은 뱃사공의 배로 옮겨 다닙니다. 입장 레벨이 되어야 갈 수 있습니다. 노을마을은 모든 항로가 모이는 중심 마을입니다.')}<h2>서막</h2><div class="stack">${prologueCard}</div><h2>지역 (${D.islands.length}곳)</h2>${index}<div class="stack">${islands}${questLineCard}</div><h2>훈련장</h2><div class="stack">${trainingCard}</div><h2>레이드</h2><div class="stack">${raids}${infCard}${augCard}</div><h2>일일 던전</h2><div class="stack">${dungeonCards}</div><h2>히든 던전</h2><div class="stack">${hiddenCard}</div><h2>필드 보스 원정</h2><div class="stack">${worldBosses}</div><h2>선술집 의뢰</h2><div class="stack">${tavernCard}${catCard}</div><h2>생활</h2><div class="stack">${lifeCard}</div><h2>깊은 바다</h2><div class="stack">${seaGuideIndex()}${seaEventsCard()}${(D.seaGuides ?? []).map(seaGuideCard).join('')}</div><h2>결투장 (PvP)</h2><div class="stack">${duelCard}</div><h2>${esc(fwar.name)} (PvP)</h2><div class="stack">${fwCard}</div><h2>길드전 (PvP)</h2><div class="stack">${gwCard}</div><h2>길드</h2><div class="stack">${guildRankCard}${guildStorageCard}</div><h2>${esc(vg.name)} 놀거리</h2><div class="stack">${villageCard}</div><h2>교류·편의</h2><div class="stack">${socialCards}</div>`;
+  const index = `<nav class="isl-index" aria-label="지역 바로가기">${D.islands.map((isl) => `<a href="#/world#isl-${isl.id}"><b>${esc(isl.name)}</b><span>${isl.hub ? "시작 마을" : `${levelRange(isl.levelRange[0], isl.levelRange[1], "Lv", "~")}`}${isl.shopTiers.length ? ` · ${isl.shopTiers.map((t) => `T${t}`).join('·')}` : ''}</span></a>`).join('')}<a href="#/world#training"><b>${esc(tg.name)}</b><span>DPS 측정</span></a><a href="#/world#village"><b>${esc(vg.name)} 놀거리</b><span>폭죽 · 체스 · 오목 · 날씨</span></a></nav>`;
+  return `${head('지역·레이드', `${D.lanes ? '지역(섬)은 <a href="#/lanes">뱃길</a>에서 배를 직접 몰아 옮겨 다닙니다. 입장 레벨이 되어야 내릴 수 있습니다.' : '지역(섬)은 뱃사공의 배로 옮겨 다닙니다. 입장 레벨이 되어야 갈 수 있습니다.'} 노을마을은 모든 항로가 모이는 중심 마을입니다.`)}<h2>서막</h2><div class="stack">${prologueCard}</div><h2>지역 (${D.islands.length}곳)</h2>${index}<div class="stack">${islands}${questLineCard}</div><h2>훈련장</h2><div class="stack">${trainingCard}</div><h2>레이드</h2>${D.constants.raidDaily ? `<p class="muted small">보스 레이드는 계정마다 하루 ${D.constants.raidDaily}번(자정 초기화) 들어갈 수 있고, 전멸하거나 중간에 나와도 1번을 씁니다.</p>` : ''}<div class="stack">${raids}${infCard}${augCard}</div><h2>일일 던전</h2><div class="stack">${dungeonCards}</div><h2>히든 던전</h2><div class="stack">${hiddenCard}</div><h2>필드 보스 원정</h2><div class="stack">${worldBosses}</div><h2>선술집 의뢰</h2><div class="stack">${tavernCard}${catCard}</div><h2>생활</h2><div class="stack">${lifeCard}</div><h2>깊은 바다</h2><div class="stack">${seaGuideIndex()}${seaEventsCard()}${(D.seaGuides ?? []).map(seaGuideCard).join('')}</div><h2>결투장 (PvP)</h2><div class="stack">${duelCard}</div><h2>${esc(fwar.name)} (PvP)</h2><div class="stack">${fwCard}</div><h2>길드전 (PvP)</h2><div class="stack">${gwCard}</div><h2>길드</h2><div class="stack">${guildRankCard}${guildStorageCard}</div><h2>${esc(vg.name)} 놀거리</h2><div class="stack">${villageCard}</div><h2>교류·편의</h2><div class="stack">${socialCards}</div>`;
+}
+
+// ── 페이지: 탐험 던전(build.ts exploreDungeons — 성 스위치가 꺼진 빌드·옛 커밋 데이터에는 빈 배열이거나 없다) ──
+const xdList = () => D.exploreDungeons ?? [];
+const xdLink = (id) => (M.explore.has(id) ? `<a href="#/explore/${esc(id)}">${esc(M.explore.get(id).name)}</a>` : esc(id));
+/** 무력화(그로기)된 보스가 받는 피해 배율 — server/systems/combat/runtime.ts GROGGY_TAKEN_MUL(data.json에 없다) */
+const GROGGY_TAKEN = 1.5;
+const XD_TRAP = {
+  spike: ['가시 바닥', '바닥에서 가시가 박자 맞춰 솟습니다.'],
+  arrow: ['화살 길', '벽에서 화살이 일정한 간격으로 날아옵니다. 멈춘 틈에 지나갑니다.'],
+  boulder: ['굴러오는 바위', '바위에 치이면 다치고 뒤로 밀려납니다.'],
+  crumble: ['무너지는 바닥', '밟으면 곧 꺼져 아래층으로 떨어집니다.'],
+};
+const xdIcon = (size = 'lg') => `<img class="ico ${size}" src="img/menu/guild.png" alt="" width="64" height="64">`;
+/** 보상 아이템: 위키에 문서가 있으면(page) 문서 링크, 숨긴 아이템은 이름만. 문장 안에 들어가므로 아이콘은 달지 않는다 */
+const xdThing = (x) => (x.page && M.items.has(x.id) ? `<a href="#/items/${esc(x.id)}">${esc(x.name)}</a>` : esc(x.name));
+function pageExploreList() {
+  const list = xdList();
+  return `
+    ${head('탐험 던전', `던전 ${list.length}곳`)}
+    <div class="grid g3">${list.map((d) => `
+      <a class="card class-card" href="#/explore/${esc(d.id)}">
+        ${xdIcon()}
+        <div><b style="font-size:18px;color:var(--text)">${esc(d.name)}</b><div class="muted small">${esc(d.entrance.island)} · ${esc(d.entrance.npc)}</div>
+        <div class="chips" style="margin-top:6px"><span class="chip">${fmtLevel(d.minLevel)}+</span><span class="chip">1~${d.partyMax}인</span><span class="chip">제한 ${Math.round(d.limitSec / 60)}분</span></div></div>
+      </a>`).join('')}
+    </div>`;
+}
+function pageExplore(id) {
+  const d = M.explore.get(id);
+  if (!d) return notFound();
+  const r = d.daily;
+  const title = r.title ? D.titles.find((t) => t.id === r.title.id) : null;
+  const stats = [['입장 레벨', levelValue(d.minLevel)], ['인원', `1~${d.partyMax}명`], ['제한 시간', `${Math.round(d.limitSec / 60)}분`], ['목표 시간', `${Math.round(d.goalSec / 60)}분`], ['다시 일어나기', `${d.reviveSec}초`]];
+  return `
+    ${crumb('#/explore', '탐험 던전')}
+    <div class="detail-head">${xdIcon()}<div><h1>${esc(d.name)}</h1><div class="chips"><span class="chip">${esc(d.entrance.island)} · ${esc(d.entrance.npc)}</span><span class="chip accent">계정마다 하루 한 번 보상</span></div></div></div>
+    <dl class="stats">${stats.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    <p style="margin-top:12px">${esc(d.entrance.island)}의 <b>${esc(d.entrance.npc)}</b>에게 말을 걸고 「탐험 던전 · ${esc(d.name)}」을 고르면 들어갑니다. 나오면 선술집으로 돌아옵니다. 쓰러지면 ${d.reviveSec}초 뒤 마지막으로 지난 구간에서 일어납니다. 목표 시간 안에 깨면 결과에 표시됩니다.</p>
+    <h2 id="route">길</h2>
+    <div class="steps">${d.areas.map((a, i) => `${i ? icon('chevron-right') : ''}<span class="step">${esc(a.name)} <b>높이 ${a.floor}</b></span>`).join('')}</div>
+    <h2 id="traps">함정</h2>
+    <ul class="plain">${d.traps.map((k) => `<li><b>${esc(XD_TRAP[k]?.[0] ?? k)}</b> — ${esc(XD_TRAP[k]?.[1] ?? '')}</li>`).join('')}</ul>
+    <h2 id="mobs">몬스터</h2>
+    <ul class="plain">${d.mobs.map((m) => `<li>${mobLink(m)}</li>`).join('')}
+      <li><span class="chip">중간 보스</span> ${mobLink(d.midBoss.id)} — 쓰러뜨리면 열쇠가 나옵니다. 잠긴 문을 엽니다.</li></ul>
+    <h2 id="boss">최종 보스</h2>
+    <section class="card">
+      <h3>${mobLink(d.boss.id)}</h3>
+      <ul class="plain">
+        <li>방의 손잡이 ${d.boss.levers}개 가운데 하나에 가끔 불이 켜집니다. 그 손잡이를 당기면 샹들리에가 떨어져 보스가 <b>${d.boss.groggySec}초 기절</b>합니다. 그동안 보스가 받는 피해 ×${GROGGY_TAKEN}.</li>
+        <li>체력 ${d.boss.collapseAt.map((p) => `${p}%`).join('·')}에서 바닥 일부가 무너집니다. 그 위에 있으면 아래층으로 떨어집니다.</li>
+        <li>파티원이 모두 쓰러지면 보스가 처음으로 돌아갑니다.</li>
+      </ul>
+    </section>
+    <h2 id="reward">보상</h2>
+    <p>계정마다 하루 한 번, 깼을 때 받습니다. 베리와 ${xdThing(r.scroll)}은 들어온 사람의 평균 레벨로 정합니다.</p>
+    ${table([{ t: '평균 레벨', c: 'r' }, { t: '베리', c: 'r' }, { t: esc(r.scroll.name), c: 'r' }], r.byLevel.map((l, i, all) => tr([R(i + 1 < all.length ? levelRange(l.level, all[i + 1].level - 1) : `${fmtLevel(l.level)}~`), R(fmt(l.berries)), R(`${fmt(l.scrolls)}장`)])))}
+    <ul class="plain" style="margin-top:12px">
+      <li>숨은 상자를 하나 찾을 때마다 베리 +${r.chestBonusPct}%</li>
+      ${r.blueprints.length ? `<li>도안 하나(무작위): ${r.blueprints.map(xdThing).join(' · ')}</li>` : ''}
+    </ul>
+    ${r.title ? `<p style="margin-top:12px">칭호 ${r.title.page ? `<a href="#/growth#titles"><b${title?.color ? ` style="color:${esc(title.color)}"` : ''}>「${esc(r.title.name)}」</b></a>` : `<b>「${esc(r.title.name)}」</b>`}은 캐릭터마다 처음 깰 때 받습니다.</p>` : ''}`;
+}
+
+// ── 페이지: 뱃길·노을 언덕·집 짓기(데이터가 있는 쪽만 연다) ──
+const WON = (v) => `${fmt(v)} 베리`;
+const questCount = (flag) => D.quests.filter((q) => q.flag === flag).length;
+const guideName = (flag) => D.quests.find((q) => q.flag === flag && q.guide)?.name;
+/** 집 가구 효과 이름 — 게임 집 짓기 창·루비 상점 가구 상품 글과 같다 */
+const HOME_FX = { gold: '처치 베리', exp: '사냥 경험치', life: '생활 경험치' };
+const homeFxText = (fx) => Object.entries(HOME_FX).filter(([k]) => fx[k]).map(([k, name]) => `${name} +${fmt(fx[k])}%`).join(' · ');
+/** 가구 값(글): 루비 가구는 루비 상점 상품(상품 이름 = 가구 이름) 값, 나머지는 베리 */
+const homePrice = (p) => {
+  if (!p.keep) return WON(p.cost.berry);
+  const prod = D.cashShop.products.find((x) => x.name === p.name);
+  return prod ? `${fmt(prod.priceRuby)}루비` : '루비 상점';
+};
+/** 트랙터를 모는 마을: 집(homes)이 켜지면 옛 농장 마을은 닫히고 숲 동네·노을마을(server lifeskills/tractor.ts inVillage) */
+const tractorVillages = () => (D.homes ? [D.homes.name, D.life.islands.village] : D.tractor.villages);
+function pageLanes() {
+  const l = D.lanes;
+  const { ports, drift, sights } = l;
+  const stats = [['부두', `${fmt(ports.length)}곳`], ['기본 배', `${fmt(l.freeSeats)}인승`], ['떠다니는 것', `하루 ${fmt(drift.perDay)}개`], ['볼거리', `${fmt(sights.length)}곳`]];
+  return `${head('뱃길', `배를 직접 몰아 섬 사이를 오갑니다 · 부두 ${fmt(ports.length)}곳`)}
+    <p>뱃사공에게 말을 걸어도 섬으로 바로 옮겨 주지 않습니다. ${esc(l.sea)}에는 낚시·바다 이벤트·크라켄이 없습니다. 이용권도 들지 않습니다.</p>
+    <dl class="stats">${stats.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    <h2 id="sail">배 띄우기와 내리기</h2>
+    <ul class="plain">
+      <li>선착장 끝에서 배를 띄웁니다. 배가 없어도 ${fmt(l.freeSeats)}인승 작은 배를 탈 수 있습니다. 가방에 배가 있으면 그 배를 고를 수 있습니다.</li>
+      <li>전투 중이거나 쓰러졌을 때는 띄울 수 없습니다.</li>
+      <li>선장이 초대하면 선착장 가까이(${fmt(l.joinR)}칸 안)에 있는 파티원이 ${fmt(l.joinSec)}초 안에 수락해 함께 탑니다.</li>
+      <li>뱃길 지도에서 섬을 고르면 배가 그 섬까지 스스로 갑니다.</li>
+      <li>가려는 섬의 부두에서 선장이 속도를 줄인 뒤 「내리기」를 누릅니다. 그 섬의 입장 레벨이 되어야 합니다.</li>
+    </ul>
+    <h2 id="ports">부두</h2>
+    ${table(['섬', { t: '입장', c: 'r' }], ports.map((p) => tr([M.islands.has(p.island) ? islandLink(p.island) : esc(p.name), R(fmtLevel(p.minLevel))])))}
+    <h2 id="drift">떠다니는 것</h2>
+    <p>선장이 가까이 가면 건집니다. 계정마다 하루 ${fmt(drift.perDay)}개까지입니다. 지도로 섬을 골라 가는 중에는 건지지 못합니다.</p>
+    ${table(['떠다니는 것', { t: '확률', c: 'r' }, '받는 것'], drift.rows.map((r) => tr([esc(r.name), R(`${fmt(r.pct)}%`), r.bottle ? '서브 이야기 하나를 받습니다. 받을 이야기가 없으면 상자와 같습니다.' : [r.gold ? WON(r.gold) : '', ...r.items.map((i) => `${itemLink(i.itemId)} ×${fmt(i.qty)}`)].filter(Boolean).join(' · ')])))}
+    <h2 id="sights">볼거리</h2>
+    <p>병 편지와 서브 이야기가 이곳으로 안내합니다.</p>
+    <div class="chips">${sights.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>
+    <h2 id="back">돌아가기</h2>
+    <p>레이드·던전·필드 보스에 다녀오면 떠나온 섬 앞바다로 돌아갈 수 있습니다. 선술집으로 돌아온 뒤나 필드 보스가 끝난 뒤 ${fmt(l.backSec)}초 안에 고릅니다.</p>
+    ${questCount('lanes') > 0 ? `<h2 id="quests">퀘스트</h2><p>뱃길 이야기 ${fmt(questCount('lanes'))}개는 <a href="#/world">지역·레이드</a>의 섬마다 퀘스트 표에 있습니다. 길잡이 「${esc(guideName('lanes'))}」부터 시작합니다.</p>` : ''}`;
+}
+function pageHills() {
+  const h = D.hills;
+  const stats = [['입장 레벨', levelValue(h.minLevel)], [esc(h.kindName), `Lv1~${fmt(h.maxLevel)}`], ['베는 시간', `${fmt(h.chopSec)}초`], ['다시 자라기', `${fmt(h.respawnSec)}초`], ['숨은 상자', `하루 ${fmt(h.chests.perDay)}곳`]];
+  const ores = D.life.kinds.find((k) => k.id === 'mine').items;
+  const oreHead = ['common', 'rare', 'epic'].map((g) => ({ t: `<span class="rar-${g}">${esc(M.items.get(ores[g])?.name ?? ores[g])}</span>`, c: 'r' }));
+  return `${head(esc(h.name), `${fmtLevel(h.minLevel)}부터 · ${esc(h.from.island)}의 문 「${esc(h.from.door)}」`)}
+    <p>${esc(h.name)}은 나무를 베고 돌과 광석을 캐는 생활 지역입니다. 모은 통나무·돌·광석은 ${D.homes ? '<a href="#/homes">집</a>' : '집'}을 올리는 데 씁니다.</p>
+    <dl class="stats">${stats.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    <h2 id="chop">나무 베기</h2>
+    <p>가방에 도끼가 있어야 합니다. 나무 곁에서 F를 누르고 ${fmt(h.chopSec)}초 동안 자리를 지키면 통나무가 들어옵니다. 숙련 포인트를 올리면 시간이 줄어듭니다. 수확량 포인트를 올리면 통나무가 더 나옵니다. 행운 포인트는 나무 베기에 쓰이지 않습니다. 벤 나무는 ${fmt(h.respawnSec)}초 뒤 같은 구역의 빈자리에 다시 자랍니다. ${esc(h.kindName)} Lv1에서 Lv${fmt(h.maxLevel)}까지 경험치 ${fmt(h.totalExp)}이 듭니다.</p>
+    ${table(['나무', { t: '필요', c: 'r' }, { t: '도끼', c: 'r' }, '나오는 것', { t: 'EXP', c: 'r' }], h.nodes.filter((n) => n.kind === 'wood').map((n) => tr([esc(n.name), R(`Lv${fmt(n.lv)}`), R(`${fmt(n.toolTier)}단계`), `${itemLink(n.itemId)} ×${fmt(n.qty)}`, R(fmt(n.exp))])))}
+    ${table(['도끼', { t: '단계', c: 'r' }, { t: '값', c: 'r' }], h.axes.map((a) => tr([itemLink(a.id), R(fmt(a.tier)), R(WON(a.price))])))}
+    <p>도끼는 ${esc(h.seller)}에게 삽니다. 앞 단계 도끼가 없어도 살 수 있습니다. 상점에 팔 수 없습니다.</p>
+    <h2 id="quarry">돌·광석 캐기</h2>
+    ${h.nodes.filter((n) => n.kind === 'mine').map((n) => `<p>가방에 곡괭이가 있어야 합니다. 돌무더기 곁에서 F를 누르면 ${itemLink(n.itemId)} ${fmt(n.qty)}개와 광산 경험치 ${fmt(n.exp)}를 받습니다. 젬·루비·희귀 드랍은 나오지 않습니다.</p>`).join('')}
+    <p>광맥은 <a href="#/world#life">광산</a>과 같은 방법으로 캡니다. 광석 확률은 행운 포인트 0 기준입니다.</p>
+    ${table(['광맥', { t: '필요', c: 'r' }, ...oreHead, { t: 'EXP', c: 'r' }], h.ores.map((o) => tr([`<b>${esc(o.name)}</b>`, R(`Lv${fmt(o.lv)}`), R(`${100 - o.rare - o.epic}%`), R(`${o.rare}%`), R(`${o.epic}%`), R(fmt(o.exp))])))}
+    <h2 id="zones">구역</h2>
+    <div class="chips">${h.places.map((p) => `<span class="chip">${esc(p)}</span>`).join('')}</div>
+    ${table(['구역', '나는 것'], h.zones.map((z) => tr([esc(z.name), z.nodes.map((n) => `${esc(n.name)} ${fmt(n.count)}`).join(' · ')])))}
+    <h2 id="chests">숨은 상자</h2>
+    <p>후보 ${fmt(h.chests.spots)}곳 중 ${fmt(h.chests.perDay)}곳에 놓입니다. 자리는 한국 시간 자정에 바뀌며, 상자 하나는 캐릭터마다 하루 한 번 F로 엽니다. <a href="#/drops#chests">상자 보상 확률</a></p>
+    ${questCount('hills') > 0 ? `<h2 id="quests">퀘스트</h2><p><a href="#/world#isl-sunset_village">${esc(h.from.island)}</a> 퀘스트 표에 언덕 이야기 ${fmt(questCount('hills'))}개가 실려 있습니다. 길잡이 「${esc(guideName('hills'))}」부터 시작합니다.</p>` : ''}`;
+}
+function pageHomes() {
+  const h = D.homes;
+  const { grove, rules, land } = h;
+  const ups = h.stages.filter((s) => s.stage > 0);
+  const top = ups.at(-1);
+  const yard = ups.filter((s, i) => s.plotCells > 0 && (s.plotCells !== ups[i - 1]?.plotCells || s.crops.length !== ups[i - 1]?.crops.length));
+  const furniture = h.pieces.filter((p) => p.fx);
+  const stats = [['동네 터', `${fmt(grove.lots)}곳`], ['터 크기', `${fmt(grove.lotW)}×${fmt(grove.lotH)}`], ['집 단계', `${fmt(top.stage)}단계`], ['가구 칸', `최대 ${fmt(top.furniture)}칸`], ['마당 밭', `최대 ${fmt(top.plotCells)}칸`], ['땅 값', WON(land.berry)]];
+  const HOME_USE = { bench: '도안 배우기', chest: '재료 보관', bed: '쉬기', plot: '밭', gate: '여닫는 문', seat: '앉기', shelf: '칭호 올리기', plaque: '레벨 기념', sign: '집 이름' };
+  const cost = (c) => [...c.items.map((i) => `${itemLink(i.itemId)} ×${fmt(i.n)}`), ...(c.berry ? [WON(c.berry)] : [])].join(' + ') || '재료 없음';
+  const mats = (c) => c.items.map((i) => `<a href="#/items/${esc(i.itemId)}">${esc(M.items.get(i.itemId)?.name ?? i.itemId)}</a> ${fmt(i.n)}`).join('<br>');
+  /** 앞 단계와 같은 값은 흐리게 — 그 단계에서 늘어나는 것만 눈에 띄게 */
+  const step = (s, key, text) => (s.stage > 1 && h.stages[s.stage - 1][key] === s[key] ? `<span class="muted">${text}</span>` : text);
+  const pieceName = (p, sub = p.minStage ? `${fmt(p.minStage)}단계부터` : '') => `<span class="name-cell">${p.icon ? `<img class="ico sm" src="${esc(p.icon)}" alt="" loading="lazy" width="40" height="40">` : `<span class="ico sm ph">${icon('house')}</span>`}<span><b>${esc(p.name)}</b>${sub ? `<br><span class="muted small">${sub}</span>` : ''}</span></span>`;
+  const titles = D.titles.filter((t) => t.id.startsWith('home_shelf_') || t.id.startsWith('home_like_'));
+  return `${head('집 짓기', `${esc(h.name)} · ${fmtLevel(h.minLevel)}부터 · 계정마다 집 하나`)}
+    <p>${esc(h.name)}에 땅을 사고 움집부터 한 단계씩 올립니다. 2단계부터 드는 재료는 <a href="#/hills">노을 언덕</a>의 통나무·돌·광석입니다.</p>
+    <dl class="stats">${stats.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    <h2 id="lot">땅 사기</h2>
+    <ul class="plain">
+      <li>${esc(h.name)} 입구의 ${esc(h.from.keeper)}에게 말을 걸어 「땅 사기」를 고르면 ${WON(land.berry)}를 내고 빈 터 하나가 내 땅이 됩니다. ${esc(h.name)}는 ${esc(h.from.island)}의 문 「${esc(h.from.door)}」로 들어갑니다.</li>
+      <li>한 동네에 터가 ${fmt(grove.lots)}곳 있습니다. 자리는 지금 있는 동네의 빈 터 가운데 무작위로 정해지고 옮길 수 없습니다. 동네가 꽉 찼으면 빈 터가 있는 다른 동네에 받습니다.</li>
+      <li>내 땅은 땅 위 빛기둥과 지도 표식으로 보입니다. ${esc(h.name)} 안에서는 「내 집으로」로 내 땅 앞에 바로 갑니다(${fmt(rules.goCdSec)}초에 한 번).</li>
+      <li>집 이름은 ${fmt(rules.nameMax)}자까지입니다. 들어올 수 있는 사람은 모두·친구·나만 가운데 고릅니다.</li>
+    </ul>
+    <h2 id="stages">집 단계</h2>
+    <p>첫 단계 「움집 사기」는 베리만 냅니다. 집 짓기 창 「집」 탭에서 「올리기」를 누르면 재료와 베리를 내고 바로 한 단계 오릅니다. 사냥 경험치는 계정의 모든 캐릭터에 어디서나 붙습니다.</p>
+    ${table(['단계', '재료', { t: '베리', c: 'r' }, { t: '가구 칸', c: 'r' }, { t: '상자', c: 'r' }, { t: '밭 칸', c: 'r' }, { t: '사냥 경험치', c: 'r' }], ups.map((s) => tr([`<b>${esc(s.name)}</b><br><span class="muted small">${fmt(s.stage)}단계</span>`, mats(s.cost), R(s.cost.berry ? fmt(s.cost.berry) : '—'), R(step(s, 'furniture', fmt(s.furniture))), R(step(s, 'chests', fmt(s.chests))), R(step(s, 'plotCells', s.plotCells ? fmt(s.plotCells) : '—')), R(step(s, 'exp', s.exp ? `+${fmt(s.exp)}%` : '—'))])))}
+    <h2 id="furniture">가구</h2>
+    <p>집 짓기 창 「가구」 탭에서 사서 집 안에 놓습니다. 놓여 있는 동안 계정의 모든 캐릭터에 효과가 붙고, 집 단계의 가구 칸만큼 놓습니다. 베리 가구는 치우면 사라집니다. 루비 가구는 <a href="#/drops#cash-shop">루비 상점</a>에서 사고, 치우면 가방으로 돌아옵니다.</p>
+    <dl class="stats">${Object.entries(HOME_FX).map(([k, name]) => `<div class="stat"><dt>${name} 상한</dt><dd>+${fmt(h.fxCap[k])}%</dd></div>`).join('')}</dl>
+    <p class="muted small">상한은 가구 효과의 합에만 걸립니다. 집 단계 사냥 경험치는 따로 더해집니다.</p>
+    ${table(['가구', '효과', { t: '값', c: 'r' }, { t: '한도', c: 'r' }, { t: '집 단계', c: 'r' }], furniture.map((p) => tr([pieceName(p, p.keep ? '루비 가구' : ''), homeFxText(p.fx), R(homePrice(p)), R(`${fmt(p.limit)}개`), R(`${fmt(p.minStage ?? 1)}단계부터`)])))}
+    <h2 id="yard">마당 농사</h2>
+    <p>집 ${fmt(yard[0].stage)}단계부터 마당에 밭을 놓습니다. 한 칸에 씨앗 ${fmt(h.farmBundle)}개를 함께 심고, 다 자라면 그만큼 거둡니다.</p>
+    ${table(['집 단계', '작물', { t: '밭 칸', c: 'r' }], yard.map((s) => tr([`<b>${fmt(s.stage)}단계</b>`, s.crops.map(esc).join(' · '), R(`${fmt(s.plotCells)}칸`)])))}
+    <h2 id="pieces">마당 조각</h2>
+    <p>집 짓기 창 「마당」 탭에서 짓습니다. 도안 조각은 작업대 곁에서 도안을 써서 먼저 배웁니다. 도안은 쓰면 사라지고, 한 번 배우면 계속 지을 수 있습니다.</p>
+    <h3 style="margin-top:20px">기본 조각</h3>
+    ${table(['조각', { t: '크기', c: 'r' }, { t: '한도', c: 'r' }, '쓰임', '재료'], h.pieces.filter((p) => !p.auto && !p.fx && p.blueprint === null).map((p) => tr([pieceName(p), R(`${fmt(p.w)}×${fmt(p.h)}`), R(fmt(p.limit)), HOME_USE[p.use] ?? '꾸미기', cost(p.cost)])))}
+    <h3 style="margin-top:28px">도안 조각</h3>
+    ${table(['조각', { t: '크기', c: 'r' }, { t: '한도', c: 'r' }, '재료', '도안', '도안 얻는 곳'], h.pieces.filter((p) => !p.auto && !p.fx && p.blueprint !== null).map((p) => tr([pieceName(p), R(`${fmt(p.w)}×${fmt(p.h)}`), R(fmt(p.limit)), cost(p.cost), itemLink(p.blueprint.itemId), esc(p.blueprint.from)])))}
+    <h2 id="perks">집에서 할 수 있는 것</h2>
+    <ul class="plain">
+      <li><b>보관 상자</b>: 상자 하나에 ${fmt(rules.chestSlots)}칸이고, 놓을 수 있는 상자 수는 집 단계를 따릅니다(최대 ${fmt(top.chests)}개). 통나무·돌·광석·작물·씨앗·도안만 넣습니다.</li>
+      <li><b>아늑함</b>: 침대에서 ${fmt(rules.restSec)}초 쉬면 ${fmt(rules.cozyMin)}분 동안 생활 행동에 걸리는 시간이 ${fmt(rules.cozyPct)}% 줄어듭니다(씨앗 심기 제외).</li>
+      <li><b>기념품 선반</b>: 선반 하나에 가진 칭호 ${fmt(rules.shelfTitles)}개를 올려 둡니다.</li>
+      <li><b>레벨 기념패</b>: 재료 없이 놓습니다. ${fmt(rules.plaqueStep)}레벨마다 하나씩, 계정이 닿은 레벨까지입니다.</li>
+      <li><b>좋아요</b>: 다른 사람의 집에 하루 ${fmt(rules.likesPerDay)}번 누릅니다. 같은 집에는 하루 한 번입니다.</li>
+    </ul>
+    ${titles.length ? `<h3 style="margin-top:28px"><a href="#/growth#titles">집 칭호</a></h3>${table(['칭호', '받는 법'], titles.map((t) => tr([`<b>「${esc(t.name)}」</b>`, esc(t.how)])))}` : ''}
+    ${questCount('homes') > 0 ? `<h2 id="quests">퀘스트</h2><p><a href="#/world#isl-sunset_village">${esc(h.from.island)}</a> 퀘스트 표에 집 이야기 ${fmt(questCount('homes'))}개가 실려 있습니다. 길잡이 「${esc(guideName('homes'))}」부터 시작합니다.</p>` : ''}`;
 }
 
 // ── 페이지: 성장·강화 ──
-const growthState = { rank: 1, level: 1 };
+const growthState = { grade: 'common', level: 1 };
 /** 주간 시즌 「시즌 보물」: 일차별 임무 · 완주 보상 · 조각 얻는 곳 · 보물 일정 · 교환소 · 길잡이 */
 function seasonSection() {
   const S = D.season;
@@ -1888,12 +2167,13 @@ function seasonSection() {
     <p>일일 완주한 날 수가 ${S.milestones.map((m) => `<b>${m.days}일</b>(${m.tokens}개)`).join(' · ')}에 닿으면 바로 더 받습니다. 한 주를 빠짐없이 하면 <b>${S.weekTokens}개</b>입니다.</p>
     <h3>${esc(S.token)} 따로 얻는 곳</h3>
     <ul class="plain">
-      <li><b>레이드 초행</b>: 그 계정의 어느 캐릭터도 깬 적 없는 레이드(사다리 레이드는 단계마다)를 처음 깨면 조각 <b>${G.firstTokens}개</b> · ${itemLink(D.scrolls.id)} ${G.firstScrolls}개. 시즌이 바뀌어도 다시 받지 않습니다.</li>
+      <li><b>레이드 초행</b>: 그 계정의 어느 캐릭터도 깬 적 없는 레이드(사다리 레이드는 단계마다)가 초행입니다. 초행과 함께 깨면 아래 길잡이 보상을 받습니다.</li>
       <li><b>길잡이</b>: 초행인 사람과 함께 레이드를 깨면, 함께 깬 초행 1명당 조각 <b>${G.perNewbieTokens}개</b>와 그 판 클리어 베리 <b>+${G.perNewbieGoldPct}%</b>(한 판에 초행 ${G.maxNewbies}명까지). 계정마다 시즌에 <b>${G.weeklyRuns}판</b>, 같은 초행 계정과는 시즌에 ${G.perAccountWeekly}판까지 셉니다. 일반·사다리 레이드만 해당하고 길드 레이드는 빠집니다.</li>
       <li><b>항해 등급</b>: 아래 항해 등급 절을 보세요.</li>
     </ul>
     <h3>보물</h3>
-    <p>보물은 한 단계씩 <b>${S.levels}단계</b>까지 삽니다. 단계 값은 ${S.costs.map((c) => `${c}`).join(' · ')}개(합 <b>${S.costTotal}개</b>)입니다. 산 보물은 <b>계정 공용 · 영구</b>라 같은 계정의 모든 캐릭터가 효과를 받고, 시즌이 지나도 남습니다. 지난 시즌 보물은 다시 팔지 않습니다. 남은 조각도 다음 시즌으로 그대로 넘어갑니다.</p>
+    <p>보물은 한 단계씩 <b>${S.levels}단계</b>까지 삽니다. 단계 값은 ${S.costs.map((c) => `${c}`).join(' · ')}개(합 <b>${S.costTotal}개</b>)입니다. 산 보물은 <b>계정 공용 · 영구</b>라 같은 계정의 모든 캐릭터가 효과를 받고, 시즌이 지나도 남습니다. 남은 조각도 다음 시즌으로 그대로 넘어갑니다.</p>
+    <p>지난 시즌 보물은 시즌 임무를 <b>${S.catchupEvery}번</b> 받을 때마다 생기는 구매권 1장과 그 단계 조각으로 한 단계씩 올릴 수 있습니다.</p>
     ${table(['시즌', '보물', { t: '1단계', c: 'r' }, { t: `${S.levels}단계`, c: 'r' }], scheduleRows)}
     <h3>교환소</h3>
     <p>보물을 다 사고 남은 조각은 교환소에서 씁니다. 받은 아이템은 모두 귀속입니다. 한도는 시즌(주)마다 다시 채워집니다.</p>
@@ -1905,21 +2185,85 @@ function huntBonusNames() {
   const h = D.constants.hunt;
   return [h.comboOn !== false && '연속 처치', h.frenzyOn !== false && '사냥터 폭주'].filter(Boolean);
 }
-/** 항해 등급: Lv300 뒤 경험치 → 등급 · 네 갈래 · 필요 항해 경험치 */
+/** 항해 등급(2026-11-08 성장 종료): 이미 받은 등급·찍은 점수 · 네 갈래 · 다시 찍기 */
 function voyageSection() {
   const V = D.voyage;
   const branchRows = V.branches.map((b) => tr([`<b>${esc(b.name)}</b>`, esc(b.stat), R(`+${b.per}${b.unit}`), R(`<b>+${b.max}${b.unit}</b>`)]));
-  const needRows = V.needs.map((n) => tr([R(`${n.rank} → ${n.rank + 1}`), R(fmt(n.need))]));
   return `
     <h2 id="voyage">항해 등급</h2>
-    <p><b>Lv ${D.meta.maxLevel}</b>부터 받는 경험치(사냥·레이드·의뢰·던전·필드 보스)는 모두 <b>항해 경험치</b>가 되어 <b>항해 등급</b>을 올립니다. 레벨은 ${D.meta.maxLevel} 그대로입니다. 정각 이벤트·핫타임·사료·서버 축복·월정액·길드 축복·유물·음식·보물 같은 <b>경험치 버프는 붙지 않습니다</b>(${[...huntBonusNames(), '힐러·바드'].join('·')} 몫은 붙습니다). 능력치 창(C)의 <b>항해 등급</b> 탭에서 봅니다. 항해 등급은 캐릭터마다 따로입니다.</p>
-    <p>등급이 오를 때마다 1점을 받아 네 갈래 중 하나에 찍습니다(갈래마다 ${V.branchMax}점, 합 ${V.pointCap}점). 다시 찍기는 하루(한국 시간) 1번 무료, 그 뒤로는 ${fmt(V.respecCost)}베리입니다.</p>
-    ${table(['갈래', '오르는 것', { t: '1점', c: 'r' }, { t: `${V.branchMax}점`, c: 'r' }], branchRows)}
-    <p>${V.pointCap}등급 위로도 등급은 계속 오르고, 등급마다 ${itemLink(D.scrolls.id)} ${V.postScrolls}장, ${V.tokenEvery}등급마다 <b>${esc(D.season.token)}</b> ${V.tokens}개를 받습니다.</p>
-    <h3>필요 항해 경험치</h3>
-    <p class="muted small">0 → ${V.pointCap}등급 합 ${fmt(V.total)} — 배율 없이 사냥만 하면 약 ${fmt(V.targetHours)}시간입니다. ${V.pointCap}등급 위는 ${V.pointCap}등급 값 그대로입니다.</p>
-    ${table([{ t: '등급', c: 'r' }, { t: '필요 항해 경험치', c: 'r' }], needRows)}`;
+    <p><b>${fmtLevel(300, "Lv ")}</b>부터 항해 등급과 찍은 점수가 그대로 유지됩니다(2026-11-08부터 등급은 더 오르지 않습니다). 능력치 창(C)의 <b>항해 등급</b> 탭에서 봅니다. 항해 등급은 캐릭터마다 따로입니다.</p>
+    <p>등급마다 1점을 받아 네 갈래 중 하나에 찍습니다(갈래마다 ${V.branchMax}점, 합 ${V.pointCap}점). 다시 찍기는 하루(한국 시간) 1번 무료, 그 뒤로는 ${fmt(V.respecCost)}베리입니다.</p>
+    ${table(['갈래', '오르는 것', { t: '1점', c: 'r' }, { t: `${V.branchMax}점`, c: 'r' }], branchRows)}`;
 }
+/** 등급별 같은 문장들 → 숫자 자리만 "희귀/서사/영웅/전설"로 합친 한 문장(모든 등급이 같은 숫자면 하나만, 문장 모양이 다르면 첫 문장) */
+function gradeNums(texts) {
+  const parts = texts.map((t) => t.split(/(\d+(?:\.\d+)?)/));
+  if (parts.some((p) => p.length !== parts[0].length || p.some((s, i) => i % 2 === 0 && s !== parts[0][i]))) return texts[0];
+  return parts[0].map((s, i) => (i % 2 === 0 || parts.every((p) => p[i] === s) ? s : parts.map((p) => p[i]).join('/'))).join('');
+}
+/** 룬(D.runes — 그 전 커밋으로 만든 데이터에는 없다): 규칙 · 등급·합성 · 고정 수치(공격력%) · 레벨업 비용 · 룬 목록(스킬 룬 · 공용 룬 · 대궁극기 룬) */
+function runesSection() {
+  const ru = D.runes;
+  if (!ru) return '';
+  const gradeHead = ru.grades.map((g) => ({ t: `<span class="rar-${g}">${esc(rarName(g))}</span>`, c: 'r' }));
+  const mulAt = (lv) => Math.round((1 + ru.levelStep * (lv - 1)) * 100) / 100;
+  const drop = new Map(ru.dropGrades.map((g) => [g.id, g.rate]));
+  const src = [
+    ...ru.sources.raids.map((r) => `${islandLink(r.id)} 클리어 ${pct(r.chance)}`),
+    ...(ru.sources.hidden ? [`${islandLink(ru.sources.hidden.id)} 최종 보스 ${pct(ru.sources.hidden.chance)}`] : []),
+  ];
+  // 효과 칸: Lv1 문장(숫자 = 희귀/서사/영웅/전설) + 아래에 Lv최대 숫자
+  const effect = (lv1, lvMax) => {
+    const a = gradeNums(lv1);
+    const b = gradeNums(lvMax);
+    return `${esc(a)}${a === b ? '' : `<br><span class="muted small">Lv${ru.levelMax}: ${esc(b)}</span>`}`;
+  };
+  const target = (r) => r.skills.map((s) => `${s.slot ? `${s.slot}번 ` : ''}<a href="#/skills/${esc(s.id)}">${esc(s.name)}</a>`).join(', ') || '—';
+  const classRunes = D.classes.flatMap((k) => ru.list.filter((r) => r.cls === k.id && !r.ult));
+  const ultRunes = D.classes.flatMap((k) => ru.list.filter((r) => r.cls === k.id && r.ult));
+  return `
+    <h2 id="runes">룬</h2>
+    <p><b>${fmtLevel(ru.level, "Lv ")}</b>부터 <b>무기</b>에 룬을 하나 끼웁니다. 끼우기·빼기·합성·레벨업은 대장장이 강화 창의 <b>룬</b> 탭에서 합니다(끼운 채로도 레벨업 가능).</p>
+    <p><b>스킬 룬</b>은 자기 직업 스킬 하나의 모양이나 작동을 바꿉니다(2차·3차 전직 스킬에도). <b>공용 룬</b>은 모든 직업이 쓰는 조건부 효과, <b>대궁극기 룬</b>은 직업별로 3차 대궁극기를 갈래마다 다르게 바꿉니다(3차 전직 전에는 고정 수치만). 결투(동등 조건)에서는 룬이 꺼집니다.</p>
+    <p>룬은 계정 귀속이라 거래·거래소에 올릴 수 없고, 룬을 낀 무기는 룬을 빼기 전까지 거래·거래소·편지로 보낼 수 없습니다. 빼기는 <b>${fmt(ru.unsocketGold)}베리</b>가 들고 룬은 깨지지 않고 가방으로 돌아옵니다(가방 빈 칸 1개 필요).</p>
+    ${src.length ? `<p>얻는 곳: ${src.join(' · ')} — 참가자마다 따로 굴려 자기 직업 룬·공용 룬 중 하나가 나옵니다(${ru.dropGrades.map((g) => `<span class="rar-${g.id}">${esc(rarName(g.id))}</span> ${pct(g.rate)}`).join(' · ')}, 언제나 Lv1).</p>` : ''}
+    <div class="grid g2">
+      <div class="card">
+        <h3>등급 · 합성</h3>
+        ${table(['등급', { t: '드랍', c: 'r' }, { t: `합성(같은 룬 ${ru.mergeCount}개 → 이 등급)`, c: 'r' }], ru.grades.map((g) => tr([`<span class="rar-${g}">${esc(rarName(g))}</span>`, R(drop.has(g) ? pct(drop.get(g)) : '합성만'), R(ru.mergeGold[g] ? `${fmt(ru.mergeGold[g])}베리 · ${fmt(ru.mergeCore?.[g] ?? 0)}골드` : '—')])))}
+        <p class="muted small" style="margin-top:8px">합성은 같은 룬·같은 등급 ${ru.mergeCount}개(잠근 룬 제외)를 다음 등급 1개로 바꿉니다. 결과 레벨은 재료 중 가장 높은 레벨입니다.</p>
+      </div>
+      <div class="card">
+        <h3>레벨업 (Lv ${ru.levelMax}까지)</h3>
+        ${table(['레벨', { t: '배율', c: 'r' }, { t: '재화', c: 'r' }, { t: esc(ru.scroll.name), c: 'r' }, { t: esc(ru.mat.name), c: 'r' }], ru.levelCost.map((cost, i) => tr([`Lv${i + 1} → ${i + 2}`, R(`×${mulAt(i + 2)}`), R(`${fmt(cost.gold)}베리 · ${fmt(ru.levelCore?.[i] ?? 0)}골드`), R(`${fmt(cost.scroll)}개`), R(`${fmt(cost.mat)}개`)])))}
+        <p class="muted small" style="margin-top:8px">레벨이 오를수록 룬 수치가 ×${mulAt(1)}에서 ×${mulAt(ru.levelMax)}까지 커집니다. 곱하는 값(×1.2 같은)은 늘어나는 몫에만 배율이 붙고, 발 수·마리 수와 여러 발로 나뉠 때의 발당 피해는 레벨과 상관없습니다(아래 표의 회색 줄이 Lv${ru.levelMax} 값). 재료는 가방에 있는 것만 씁니다.</p>
+      </div>
+    </div>
+    <h3>고정 수치 (Lv1, 등급마다)</h3>
+    ${table(['능력치', ...gradeHead], [tr(['공격력', ...ru.atkPct.map((v) => R(`+${v}%`))])])}
+    <p class="muted small" style="margin-top:8px">어떤 룬이든 이 수치를 함께 받고 레벨 배율이 곱해집니다. 전투력에 들어가는 룬 수치는 이것뿐입니다.</p>
+    <h3>스킬 룬 (직업별)</h3>
+    <p class="muted small">숫자는 ${ru.grades.map((g) => `<span class="rar-${g}">${esc(rarName(g))}</span>`).join('/')} 순서입니다(숫자가 하나면 등급과 관계없음). 회색 줄은 Lv${ru.levelMax} 값입니다.</p>
+    ${table(['룬', '직업', '대상 스킬', '효과'], classRunes.map((r) => tr([`<b>${esc(r.name)}</b>`, esc(classOf(r.cls)?.name ?? r.cls), target(r), effect(r.descByGrade, r.descLv5)])))}
+    <h3>공용 룬 (모든 직업)</h3>
+    ${table(['룬', '효과'], ru.list.filter((r) => !r.cls).map((r) => tr([`<b>${esc(r.name)}</b>`, effect(r.descByGrade, r.descLv5)])))}
+    <h3>대궁극기 룬 (직업별 · 3차 갈래마다)</h3>
+    ${table(['룬', '3차 전직', '대궁극기', '효과'], ultRunes.flatMap((r) => r.ult.map((u, i) => tr([i === 0 ? `<b>${esc(r.name)}</b><br><span class="muted small">${esc(classOf(r.cls)?.name ?? r.cls)}</span>` : '', esc(u.name), esc(u.skill), effect(u.descByGrade, u.descLv5)]))))}`;
+}
+/** 일반 장비 도감(2026-11-25): 등급 칸 · 티어 완성 · 묶음 */
+function gearCodexSection(g) {
+  return `<h3 id="codex-gear">일반 장비 도감</h3>
+    <p>태초~천공 티어 장비를 등록합니다. 티어마다 7부위(무기는 자기 직업 1종) × ${g.rarities.length}등급, 모두 <b>${g.total}칸</b>이며 같은 장비라도 등급이 다르면 다른 칸입니다. 막히는 장비는 레이드 도감과 같습니다.</p>
+    ${table(['등급', { t: '칸 하나', c: 'r' }], g.rarities.map((r) => tr([esc(r.name), R('+' + r.value + '%')])))}
+    <p>부위별 효과: ${g.parts.map((p) => `${esc(p.name)} <b>${esc(p.stat)}</b>`).join(' · ')}</p>
+    <h4>티어 완성</h4>
+    ${table(['티어', '7부위 채움', `7부위 모두 ${esc(g.high)} 이상`], g.tiers.map((t) => tr([`<b>${esc(t.name)}</b> <span class="muted small">${fmtLevel(t.level, 'Lv ')}</span>`, esc(t.all), esc(t.high)])))}
+    <h4>묶음</h4>
+    <p>조건에 맞는 장비를 한꺼번에 내고 한 번 받습니다. 무기는 어느 직업 것이든 됩니다. 낸 장비는 사라집니다.</p>
+    ${table(['묶음', '조건', { t: '효과', c: 'r' }], g.bundles.map((b) => tr([`<b>${esc(b.name)}</b>`, b.reqs.map(esc).join('<br>'), R(b.bonus.map(esc).join(' · '))])))}
+    <p>일반 장비 도감을 모두 채우면 <b>${g.full.map(esc).join(' · ')}</b>입니다.</p>`;
+}
+
 function pageGrowth() {
   const c = D.constants;
   const mulRows = D.classes.map((k) => tr([`<a href="#/classes/${k.id}">${esc(k.name)}</a>`, R(`×${k.classMul.atk}`), R(`×${k.classMul.hp}`), R(`+${k.atkPerLevel}`), R(`+${k.hpPerLevel}`), R(`+${k.mpPerLevel}`)]));
@@ -1929,6 +2273,10 @@ function pageGrowth() {
   const petColTop = petCol ? petCol[petCol.length - 1] : null;
   // 사냥 의뢰(반복) — 그 전 커밋으로 만든 데이터에는 없다(null)
   const hb = D.huntBoard ?? null;
+  const awakenExtra = D.enhance.byGrade.map((g) => costText(g.awaken.extra));
+  const hasAwakenExtra = awakenExtra.some(Boolean);
+  const trace = D.sunkenTrace;
+  const conditionTable = (entries) => table(['대상', '필요 강화', '필요 초월', '등록 효과'], entries.map((e) => tr([itemLink(e.itemId), e.minEnh > c.enhanceMax ? '각성' : `+${e.minEnh} 이상`, e.minTr > 0 ? `★${e.minTr} 이상` : '—', e.bonus.map(esc).join(' · ')])));
   return `
     ${head('성장·강화')}
     <h2 style="margin-top:0">장비 성장</h2>
@@ -1938,70 +2286,74 @@ function pageGrowth() {
 
     <h2 id="unlocks">레벨 해금</h2>
     <p>레벨이 오르면 시스템이 하나씩 열립니다. 새로 열리면 화면 왼쪽 아래(모바일은 아래 가운데)에 「새 시스템」 알림이 뜨고, 누르면 짧은 안내와 「바로 가기」 「백과사전」 단추가 나옵니다. 경험치 줄 오른쪽에 다음에 열리는 시스템을 보여 주고, 아직 열리지 않은 시스템은 메뉴에 「Lv N」으로 표시합니다. <b>잠금</b> 표시가 붙은 시스템은 그 레벨 전에는 쓸 수 없습니다(길드는 초대받는 사람도 그 레벨이어야 합니다).</p>
-    ${table([{ t: '레벨', c: 'r' }, '시스템', '설명', '잠금'], D.unlocks.map((u) => tr([R(`Lv${u.level}`), `<b>${esc(u.name)}</b>`, esc(u.desc), u.gated ? '잠금' : ''])))}
-    <h2>경험치</h2>
-    <div class="formula">몬스터 경험치 = (10 + 6 × 몬스터 레벨) × (보스면 15)
-내가 ${c.expPenaltyDiff[0]}레벨 이상 높으면 × 0.5, ${c.expPenaltyDiff[1]}레벨 이상 높으면 × 0.1</div>
+    ${table([{ t: '레벨', c: 'r' }, '시스템', '설명', '잠금'], D.unlocks.map((u) => tr([R(`${fmtLevel(u.level)}`), `<b>${esc(u.name)}</b>`, esc(u.desc), u.gated ? '잠금' : ''])))}
+    <h2>경험치</h2>${D.levelBands ? `${D.levelBands.storyUntilSecond ? `<p>일반 직업은 2차 전직(${fmtLevel(D.levelBands.storyUntilSecond)})까지 메인 퀘스트를 마치며 레벨이 오릅니다. 사냥으로 경험치가 차면 다음 보고를 위해 모아 두며, 남은 경험치는 2차 전직 때 받습니다.</p>` : ''}<h3 id="level-bands">레벨 대응표</h3><p class="muted small">경험치 계산과 표는 안쪽 한 칸 기준입니다.</p>${table(['화면 레벨', '안쪽 시작 레벨'], D.levelBands.starts.map((start) => tr([fmtLevel(start), R(start)])), { scroll: true })}` : ''}
+    <div class="formula">필드 처치 기본 경험치 = (10 + 6 × 몬스터 안쪽 레벨) × 종류 배율(일반 1, 정예 3, 섬 보스 15) × ${fmt((c.hunt.fieldKillXpMul ?? 1) * 100)}%
+내 안쪽 레벨이 더 높으면 ((몬스터 레벨 + 50) ÷ (내 레벨 + 50))⁴를 곱합니다.</div>
     <ul class="plain">
       <li>처치에 기여한 사람과 같은 맵(같은 채널)에 있는 파티원이 거리와 상관없이 나눠 받습니다 — 1인당 (1 + ${c.partyExpBonus} × (인원 − 1)) ÷ 인원(2명 ${Math.round(((1 + c.partyExpBonus) / 2) * 100)}%, 4명 ${Math.round(((1 + c.partyExpBonus * 3) / 4) * 100)}%). 퀘스트 처치 수는 모두 함께 오릅니다.</li>
-      <li>다음 레벨까지 잡아야 하는 같은 레벨 몬스터 수는 레벨이 오를수록 늘어납니다 — Lv50 위로는 <b>한 레벨에 드는 시간이 레벨마다 고르게 늘도록</b> 맞췄습니다(아래 표). 퀘스트 보상은 그 퀘스트 최소 레벨 필요 경험치의 ${c.questExpLevels}배(레벨 몫)이고, 최소 레벨보다 ${c.questExpSpan}레벨 높을 때까지는 <b>지금 레벨에서 같은 레벨 몫</b>을 받아 경험치 %가 줄지 않습니다(그보다 높으면 최소 레벨 + ${c.questExpSpan} 기준으로 고정). 무한의 던전·필드 보스·레이드 같은 반복 보상은 다음 레벨 필요 경험치가 아니라 아래 표의 <b>반복 보상 기준</b>을 한 레벨 몫으로 쓰고, 이 값은 Lv${c.rewardLevelFrom} 위로 같은 레벨 몬스터 수 기준으로 고정돼 곡선을 따라 커지지 않습니다. 대신 레이드 클리어·필드 보스 원정은 하루 몇 번까지 <b>현재 레벨 필요 경험치의 일정 비율</b>을 성장 보너스로 더 줍니다(지역·레이드 페이지의 각 보상 칸).</li>
+      <li>메인·서브 퀘스트 경험치는 퀘스트마다 정해져 있습니다. 사냥 의뢰와 선술집 의뢰는 수락 시점의 보상을 받습니다. 레이드에서는 승리할 때 경험치를 받으며, 낮은 단계의 레이드를 다시 돌면 경험치가 줄어듭니다.</li>
       ${hb ? `<li id="hunt-board"><b>${esc(hb.name)}</b>: 본 퀘스트 레벨이 모자라면 저절로 들어옵니다. 그 레벨 사냥터 몬스터를 다 잡으면 그 자리에서 끝납니다. 처치 경험치의 ${hb.expSharePct}%를 더 받고 같은 의뢰가 바로 다시 들어옵니다. 섬별 몬스터와 마릿수는 <a href="#/guide">모험 길잡이</a>에 있습니다.</li>` : ''}
-      <li>HP는 교전이 끝나고 ${c.hpRegen.delaySec}초 뒤부터 초당 ${c.hpRegen.pctPerSec}%씩 찹니다. MP는 전투 밖 초당 ${c.mpRegenPct}%, 전투 중 ${c.mpRegenCombatPct}%, 처치할 때 ${c.mpOnKillPct}% 찹니다.</li>
+      <li>HP는 교전이 끝나고 ${c.hpRegen.delaySec}초 뒤부터 초당 ${c.hpRegen.pctPerSec}%씩 찹니다. MP는 전투 밖 초당 ${c.mpRegenPct}%, 전투 중 ${c.mpRegenCombatPct}% 찹니다.</li>
       <li>노을마을(선술집·청문회장 안 포함)에서는 HP가 교전과 상관없이 초당 ${c.hpRegen.villagePctPerSec}%씩 찹니다. 또 노을마을로 레이드·던전에서 돌아오거나 노을마을에서 장비·유물·펫을 바꾸면 기본 공격과 스킬 재사용 대기가 바로 끝납니다(물약은 그대로).</li>
     </ul>
-    <h3>고레벨 사냥터 (Lv${c.hunt.fromLevel}~)</h3>
+    <h3>고레벨 사냥터 (${fmtLevel(c.hunt.fromLevel)}~)</h3>
     <ul class="plain">
-      <li><b>경험치 배율</b>: 몬스터가 세진 만큼 처치 경험치를 더 줍니다 — Lv${c.hunt.exp[0][0]} ×${c.hunt.exp[0][1]} → Lv${c.hunt.exp[1][0]} ×${c.hunt.exp[1][1]} → Lv${c.hunt.exp[2][0]} ×${c.hunt.exp[2][1]}(사이는 직선). 아래 표의 몬스터 수에 들어 있습니다. 레이드·던전·퀘스트 보상에는 곱하지 않습니다.</li>
       ${c.hunt.comboOn !== false ? `<li><b>연속 처치</b>(모든 레벨 필드 사냥터): ${c.hunt.combo.windowSec}초 안에 다음 필드 몬스터(일반·정예)를 잡으면 이어집니다. ${c.hunt.combo.step}마리마다 처치 경험치 +${Math.round(c.hunt.combo.stepBonus * 100)}%(최대 +${Math.round(c.hunt.combo.maxBonus * 100)}%). 쓰러지면 끊깁니다.</li>` : ''}
       ${c.hunt.frenzyOn !== false ? `<li><b>사냥터 폭주</b>(모든 레벨 필드 사냥터): 같은 채널에서 함께 ${c.hunt.frenzy.kills}마리를 잡으면 ${c.hunt.frenzy.sec}초 동안 일반 몬스터가 ×${c.hunt.frenzy.countMul}로 몰려오고 거의 바로 다시 나오며, 처치 경험치 +${Math.round(c.hunt.frenzy.expBonus * 100)}%입니다. 체력 막대 바로 위 칩에서 연속 처치 수와 「열기」 게이지를 봅니다.</li>` : ''}
       <li><b>사냥터 채널</b>: 한 사냥터 정원이 차면 다음 사람은 채널 2·3…으로 나뉘고, 사람이 줄면 자동으로 합쳐집니다. 미니맵 이름표(모바일은 큰 지도 머리줄)의 「채널 N」을 누르면 채널마다 인원을 보고 자리가 남은 채널이나 <b>새 채널</b>(혼자 사냥)을 직접 고를 수 있습니다. 직접 고른 채널은 자동 조정으로 옮겨지지 않고, 마을로 돌아가거나 섬을 옮기면 풀립니다. 전투 중에는 못 고르고 10초마다 한 번 바꿀 수 있습니다. 다른 채널에 있는 파티에 들어가면 전투 중이어도 바로 파티장 채널로 옮겨집니다. 마을·부두 가장자리를 잠깐(2초 안) 스치기만 하면 채널은 그대로입니다.</li>
       ${huntBonusNames().length ? `<li>${huntBonusNames().join('·')} 보너스는 서버 이벤트·사료·축복과 더합니다(합연산).</li>` : ''}
     </ul>
-    <div class="filters" style="margin-top:12px"><label class="f">레벨로 이동<input type="number" id="exp-jump" min="1" max="${D.meta.maxLevel}" value="${growthState.level}"></label></div>
-    <div class="table-wrap scroll-y" id="exp-wrap"><table><thead><tr><th class="r">레벨</th><th class="r">다음 레벨까지</th><th class="r">누적 경험치</th><th class="r">같은 레벨 몬스터</th><th class="r">반복 보상 기준</th></tr></thead><tbody>
-      ${D.expTable.map((e) => tr([R(e.level), R(e.toNext ? fmt(e.toNext) : '만렙'), R(fmt(e.total)), R(e.mobs ? `${fmt(e.mobs)}마리` : '—'), R(e.reward ? fmt(e.reward) : '—')], e.level === growthState.level ? 'hl' : '').replace('<tr', `<tr id="lv-${e.level}"`)).join('')}
+    <div class="filters" style="margin-top:12px"><label class="f">레벨로 이동<input type="number" id="exp-jump" min="1" max="${levelValue(D.meta.maxLevel)}" value="${levelValue(growthState.level)}"></label></div>
+    <div class="table-wrap scroll-y" id="exp-wrap"><table><thead><tr><th class="r">레벨</th><th class="r">다음 레벨까지</th><th class="r">누적 경험치</th><th class="r">같은 레벨 몬스터</th></tr></thead><tbody>
+      ${D.expTable.map((e) => tr([R(levelValue(e.level)), R(e.toNext ? fmt(e.toNext) : '만렙'), R(fmt(e.total)), R(e.mobs ? `${fmt(e.mobs)}마리` : '—')], e.level === growthState.level ? 'hl' : '').replace('<tr', `<tr id="lv-${e.level}"`)).join('')}
     </tbody></table></div>
 
     ${expBonusSection()}
 
+    <h2 id="currency">골드</h2>
+    <p>골드는 계정의 모든 캐릭터가 함께 쓰는 화폐입니다. 베리와 따로 셉니다. 레이드·월드 보스를 처치하거나 출석, 황금 금고 완주, 선술집 개인 의뢰로 얻습니다. 레벨이 높을수록 많이 받습니다.</p>
+
     <h2>강화</h2>
     <p>대장장이에게서 +${c.enhanceMax}까지 올립니다. <b>장비가 부서지지는 않습니다.</b> 목표가 +4 이하면 실패해도 그대로, +5~+${c.enhanceMax - 1}이면 한 단계 내려갑니다. <b>마지막 +${c.enhanceMax} 도전은 실패해도 그대로</b>입니다. 재료는 <b>베리와 ${itemLink(D.scrolls.id)}뿐</b>입니다.</p>
-    <div class="filters"><label class="f">장비 순위(비용 기준)<select id="enh-tier">${enhRankOptions()}</select></label></div>
+    <div class="filters"><label class="f">장비 등급(비용 기준)<select id="enh-tier">${enhGradeOptions()}</select></label></div>
     <div id="enh-table">${enhanceTable()}</div>
-    <p class="muted small" style="margin-top:8px">기대값은 +0에서 시작해 그 단계에 처음 닿을 때까지의 평균입니다(실패로 내려간 뒤 다시 올리는 비용 포함). 비용은 장비 순위 × 반올림(120 × (현재 단계 + 1)^1.7) 베리입니다. 티어 장비의 순위는 티어 번호(1~${D.tiers.length})이고, 레이드 세트는 티어 곡선 위의 소수 순위입니다. 강화서는 목표 +1~+4에 ${D.scrolls.perEnhance[0].scrolls}장, +5~+7에 ${D.scrolls.perEnhance[1].scrolls}장, +8~+10에 ${D.scrolls.perEnhance[2].scrolls}장입니다.</p>
+    <p class="muted small" style="margin-top:8px">기대값은 +0에서 시작해 그 단계에 처음 닿을 때까지의 평균입니다(실패로 내려간 뒤 다시 올리는 비용 포함). 베리는 장비 등급과 목표 단계로 정해지며, 등급이 높을수록 많이 듭니다. 강화서는 목표 +1~+4에 ${D.scrolls.perEnhance[0].scrolls}장, +5~+7에 ${D.scrolls.perEnhance[1].scrolls}장, +8~+10에 ${D.scrolls.perEnhance[2].scrolls}장입니다.</p>
 
     <h2>각성</h2>
-    <p>+${c.enhanceMax} 장비는 대장장이에게서 각성에 도전할 수 있습니다. 성공률은 ${D.awaken.rate}%에서 시작해 <b>실패할 때마다 그 장비의 성공률이 ${D.awaken.step}%씩 오릅니다</b>. 실패해도 강화 단계는 +${c.enhanceMax} 그대로입니다(베리·강화서만 듭니다). 성공하면 칸 테두리가 붉게 빛나는 각성 장비가 되고 수치가 +${c.enhanceMax} 강화 배율의 ×${D.awaken.mul}이 됩니다. 각성 장비는 그대로 거래·경매장 등록이 됩니다. 1회 비용은 베리와 강화서 ${D.scrolls.awaken}장입니다.</p>
-    ${table([{ t: '순위', c: 'r' }, '장비 세트', { t: '각성 베리', c: 'r' }, { t: '강화서', c: 'r' }], [...D.awaken.tiers, ...D.awaken.raidSets].sort((a, b) => a.rank - b.rank).map((a) => tr([R(a.rank), esc(a.label), R(fmt(a.gold)), R(a.scrolls)])))}
+    <p>+${c.enhanceMax} 장비는 대장장이에게서 각성에 도전할 수 있습니다. 성공률은 ${D.awaken.rate}%에서 시작해 <b>실패할 때마다 그 장비의 성공률이 ${D.awaken.step}%씩 오릅니다</b>. 실패해도 강화 단계는 +${c.enhanceMax} 그대로입니다(베리·강화서만 듭니다). 성공하면 칸 테두리가 붉게 빛나는 각성 장비가 되고 수치 배율이 ×${c.enhanceMul[c.enhanceMax + 1]}이 됩니다(+${c.enhanceMax}은 ×${c.enhanceMul[c.enhanceMax]}). 각성 장비는 그대로 거래·경매장 등록이 됩니다. 1회 비용은 베리와 강화서 ${D.scrolls.awaken}장입니다.</p>
+    ${table(['등급', { t: '각성 베리', c: 'r' }, { t: '강화서', c: 'r' }, ...(hasAwakenExtra ? ['추가 비용'] : [])], D.enhance.byGrade.map((g, i) => tr([`<span class="rar-${g.id}">${esc(g.name)}</span>`, R(fmt(g.awaken.gold)), R(g.awaken.scrolls), ...(hasAwakenExtra ? [awakenExtra[i] || '—'] : [])])))}
 
     <h2 id="transcend">초월</h2>
-    <p><b>Lv ${D.transcend.level}</b>부터 대장장이 강화 창에 <b>초월</b> 탭이 열립니다(그 전에는 보이지 않습니다). <b>각성한 장비</b>(무기·투구·갑옷·장갑·신발·목걸이·반지 모두)에 <b>같은 장비·같은 등급·같은 별 수의 각성 장비</b> 하나를 재료로 넣으면 별이 하나 붙어 초월 등급이 됩니다. ★1은 각성 장비 둘, ★2는 ★1 장비 둘, ★3은 ★2 장비 둘을 합칩니다(최대 ★${D.transcend.max}). 단계마다 <b>강화서와 베리</b>가 들고(아래 표), 결과는 대상 장비의 등급·제련 옵션·손질을 그대로 두며 재료 장비는 사라집니다. 귀속은 두 장비가 모두 귀속일 때만 남습니다.</p>
+    <p><b>${fmtLevel(D.transcend.level, "Lv ")}</b>부터 대장장이 강화 창에 <b>초월</b> 탭이 열립니다(그 전에는 보이지 않습니다). <b>각성한 장비</b>(무기·투구·갑옷·장갑·신발·목걸이·반지 모두)에 <b>같은 장비·같은 등급·같은 별 수의 각성 장비</b> 하나를 재료로 넣으면 별이 하나 붙어 초월 등급이 됩니다. 별 n은 별 n−1 장비 둘을 합칩니다(별이 없으면 각성 장비, 최대 ★${D.transcend.max}). 단계마다 <b>강화서·베리·골드</b>가 들고(아래 표), 결과는 대상 장비의 등급·제련 옵션·손질을 그대로 두며 재료 장비는 사라집니다. 귀속은 두 장비가 모두 귀속일 때만 남습니다.</p>
     <p>초월하면 장비의 <b>기본 능력치(공격력·최대 HP)</b>가 아래 표만큼 오릅니다. 대장장이 제작 무기는 <b>같은 레이드·같은 직업의 레이드 무기와 같은 무기</b>로 칩니다(예: 제작 전설 활 + 그 레이드 전설 활). 결과는 대상 장비 그대로 남습니다.</p>
-    <p>초월 장비는 이름 옆에 별이 붙고, 무기는 손에 든 색이 바뀝니다(${D.transcend.colors.slice(1).map((col, i) => `<b style="color:${esc(col)}">★${i + 1}</b>`).join(' · ')}, ★${D.transcend.max}은 무지갯빛으로 돕니다). 초월 장비는 등급 합성·도감 등록에 쓸 수 없습니다.</p>
-    ${table([{ t: '별', c: 'r' }, '재료', { t: '강화서', c: 'r' }, { t: '베리', c: 'r' }, { t: '장비 기본 능력치', c: 'r' }], D.transcend.mul.slice(1).map((mul, i) => tr([R(`<span style="color:${esc(D.transcend.colors[i + 1])}">${'★'.repeat(i + 1)}</span>`), i === 0 ? '각성 장비 2개' : `★${i} 장비 2개`, R(`${fmt(D.transcend.cost[i].scrolls)}개`), R(fmt(D.transcend.cost[i].gold)), R(`×${mul} (+${Math.round((mul - 1) * 100)}%)`)])))}
+    <p>초월 장비는 이름 옆에 별이 붙고, 무기는 손에 든 색이 바뀝니다(${D.transcend.colors.slice(1).map((col, i) => `<b style="color:${esc(col)}">★${i + 1}</b>`).join(' · ')}, ★3·★5는 무지갯빛으로 돕니다). 초월 장비는 등급 합성·도감 등록에 쓸 수 없습니다.</p>
+    ${table([{ t: '별', c: 'r' }, '재료', { t: '강화서', c: 'r' }, { t: '재화', c: 'r' }, { t: '장비 기본 능력치', c: 'r' }], D.transcend.mul.slice(1).map((mul, i) => tr([R(`<span style="color:${esc(D.transcend.colors[i + 1])}">${'★'.repeat(i + 1)}</span>`), i === 0 ? '각성 장비 2개' : `★${i} 장비 2개`, R(`${fmt(D.transcend.cost[i].scrolls)}개`), R(`${fmt(D.transcend.cost[i].gold)}베리 · ${fmt(D.transcend.core?.[i] ?? 0)}골드`), R(`×${mul} (+${Math.round((mul - 1) * 100)}%)`)])))}
 
     <h2 id="ego">에고소드</h2>
-    <p>캐릭터가 <b>Lv ${D.ego.unlock}</b>에 닿으면 우편으로 <b>에고소드</b> 한 자루가 옵니다(캐릭터마다 한 번). 모든 직업이 끼는 무기이고, 처음 받을 때 이름을 지어 줍니다. 무기 자체에 <b>레벨(1~${D.ego.max})</b>이 있어 조건을 채우면 한 레벨씩 오릅니다. 실패는 없고, 조건이 모자라면 아무것도 빠지지 않습니다.</p>
-    <p>무기 레벨은 <b>캐릭터 레벨을 넘지 못합니다</b>: 최대 무기 Lv = (캐릭터 Lv − 100) ÷ 4(내림, 최대 ${D.ego.max}). 레벨을 올릴 때마다 강화서·베리·보스 재료·필드 재료와 함께 <b>각인</b>이 필요합니다. 각인은 에고소드를 가진 채(끼지 않고 <b>가방에 넣어 둬도</b> 됩니다) 레이드를 깨거나 몬스터를 쓰러뜨리면 무기에 쌓이는 기록이라 사고팔 수 없고, 레벨이 오르면 비워집니다. 10·20·30·40레벨과 49레벨에서는 더 무거운 <b>고비</b> 조건이 붙습니다.</p>
-    <p>Lv1 공격력은 Lv150 티어 영웅 무기와 같고, Lv${D.ego.max}에 각성한 ${esc(D.ego.primal)}(초월 없음)과 같아집니다. 10레벨마다 모든 능력치가 +3씩 오르고, Lv${D.ego.max}에 전용 기술 <b>${esc(D.ego.skill.name)}</b>이 열립니다(${esc(D.ego.skill.desc)} 재사용 대기 ${D.ego.skill.cdSec}초). 에고소드는 강화·각성·초월·제련·합성·도감 등록을 할 수 없고, 거래·거래소·우편·창고·판매·버리기도 할 수 없습니다.</p>
-    ${note(`1 → ${D.ego.max} 합계: 강화서 ${fmt(D.ego.total.scrolls)}개 · 베리 ${fmt(D.ego.total.gold)}`)}
-    ${table([{ t: '무기 Lv', c: 'r' }, { t: '캐릭터 Lv', c: 'r' }, { t: '강화서', c: 'r' }, { t: '베리', c: 'r' }, '재료', '각인'], D.ego.levels.map((r) => tr([R(r.gate ? `<b>${r.lv} → ${r.lv + 1}</b>` : `${r.lv} → ${r.lv + 1}`), R(r.charLv), R(fmt(r.scrolls)), R(fmt(r.gold)), r.mats.map((m) => `${esc(m.name)} ${fmt(m.qty)}`).join(' · '), r.marks.map(esc).join(' · ')])))}
-    <p><b>각성 에고</b>: Lv${D.ego.max} 뒤 한 번 더 깨울 수 있습니다(강화서 ${fmt(D.ego.awaken.scrolls)}개 · 베리 ${fmt(D.ego.awaken.gold)} · ${D.ego.awaken.mats.map((m) => `${esc(m.name)} ${fmt(m.qty)}`).join(' · ')} · 각인 ${D.ego.awaken.marks.map(esc).join(' · ')}). 겉모습이 한 단계 더 바뀌고 이름 뒤에 ✦가 붙으며 칭호와 서버 공지가 따릅니다. 능력치는 그대로입니다.</p>
+    <p>캐릭터가 <b>${fmtLevel(D.ego.unlock, "Lv ")}</b>에 닿으면 우편으로 <b>에고소드</b> 한 자루가 옵니다(캐릭터마다 한 번). 모든 직업이 끼는 무기이고, 처음 받을 때 이름을 지어 줍니다. 무기 자체에 <b>레벨(1~${D.ego.max})</b>이 있어 조건을 채우면 한 레벨씩 오릅니다. 실패는 없고, 조건이 모자라면 아무것도 빠지지 않습니다.</p>
+    <p>${D.levelBands ? '무기 레벨은 아래 표의 캐릭터 성장 조건을 따릅니다.' : `무기 레벨은 <b>캐릭터 레벨을 넘지 못합니다</b>: 최대 무기 Lv = (캐릭터 Lv − 100) ÷ 4(내림, 최대 ${D.ego.max}).`} 레벨을 올릴 때마다 강화서·베리·골드·<b>에고 소울</b>·필드 재료와 함께 <b>각인</b>이 필요합니다. 각인은 에고소드를 가진 채(끼지 않고 <b>가방에 넣어 둬도</b> 됩니다) 레이드를 깨거나 몬스터를 쓰러뜨리면 무기에 쌓이는 기록이라 사고팔 수 없고, 레벨을 올리면 필요한 만큼만 빠지고 나머지는 남습니다. 10·20·30·40레벨과 49레벨에서는 더 무거운 <b>고비</b> 조건이 붙습니다.</p>
+    <p>Lv1 공격력은 ${fmtLevel(150)} 티어 영웅 무기와 같고, Lv${D.ego.max}에 각성한 ${esc(D.ego.primal)}(초월 없음)과 같아집니다. 10레벨마다 모든 능력치가 +3씩 오르고, Lv${D.ego.max}에 전용 기술 <b>${esc(D.ego.skill.name)}</b>이 열립니다(${esc(D.ego.skill.desc)} 재사용 대기 ${D.ego.skill.cdSec}초). 에고소드는 강화·각성·초월·제련·합성·도감 등록을 할 수 없고, 거래·거래소·우편·창고·판매·버리기도 할 수 없습니다.</p>
+    ${note(`1 → ${D.ego.max} 합계: 강화서 ${fmt(D.ego.total.scrolls)}개 · 베리 ${fmt(D.ego.total.gold)} · 골드 ${fmt(D.ego.total.core ?? 0)}${D.ego.soul ? ` · ${esc(D.ego.soul.name)} ${fmt(D.ego.soul.total)}개` : ''}`)}
+    ${D.ego.soul ? `<p>${itemLink(D.ego.soul.id)}은 레이드를 깰 때마다 참가자 한 사람마다 정해진 수만큼 확정으로 받습니다(핫타임·이벤트 배율 없음, 거래 가능). 에고 패키지로 산 것은 귀속입니다. 예전 레이드 보스 재료는 에고소드에 쓰지 않고 명장 제작 등에 그대로 씁니다.</p>
+    ${table(['레이드', { t: '클리어 1회', c: 'r' }], D.ego.soul.drops.map((d) => tr([islandLink(d.raid), R(`${fmt(d.qty)}개`)])))}` : ''}
+    ${table([{ t: '무기 Lv', c: 'r' }, { t: '캐릭터 Lv', c: 'r' }, { t: '강화서', c: 'r' }, { t: '재화', c: 'r' }, '재료', '각인'], D.ego.levels.map((r) => tr([R(r.gate ? `<b>${r.lv} → ${r.lv + 1}</b>` : `${r.lv} → ${r.lv + 1}`), R(levelValue(r.charLv)), R(fmt(r.scrolls)), R(`${fmt(r.gold)}베리 · ${fmt(r.core ?? 0)}골드`), r.mats.map((m) => `${esc(m.name)} ${fmt(m.qty)}`).join(' · '), r.marks.map(esc).join(' · ')])))}
+    <p><b>각성 에고</b>: Lv${D.ego.max} 뒤 한 번 더 깨울 수 있습니다(강화서 ${fmt(D.ego.awaken.scrolls)}개 · 베리 ${fmt(D.ego.awaken.gold)} · 골드 ${fmt(D.ego.awaken.core ?? 0)} · ${D.ego.awaken.mats.map((m) => `${esc(m.name)} ${fmt(m.qty)}`).join(' · ')} · 각인 ${D.ego.awaken.marks.map(esc).join(' · ')}). 겉모습이 한 단계 더 바뀌고 이름 뒤에 ✦가 붙으며 칭호와 서버 공지가 따릅니다. 능력치는 그대로입니다.</p>
     ${table([{ t: '무기 Lv', c: 'r' }, { t: '착용 공격력', c: 'r' }, { t: '모든 능력치', c: 'r' }], D.ego.stats.filter((s) => s.lv === 1 || s.lv % 5 === 0).map((s) => tr([R(s.lv), R(fmt(s.atk)), R(s.allStat ? `+${s.allStat}` : '—')])))}
 
     <h2 id="merge">합성</h2>
-    <p>대장장이에게서 <b>같은 장비·같은 등급 세 개</b>를 합쳐 <b>한 등급 위 장비 한 개</b>로 바꿉니다. 베리는 들지 않고, 강화 단계는 셋 중 가장 높은 것이 남습니다. ${esc(D.constants.grades.mergeCaps.text)}.</p>
+    <p>대장장이에게서 <b>같은 장비·같은 등급 세 개</b>를 합쳐 <b>한 등급 위 장비 한 개</b>로 바꿉니다. 영웅 장비를 전설로 합성하면 골드 ${fmt(D.constants.grades.epicMergeGold ?? 0)}가 듭니다. 강화 단계는 셋 중 가장 높은 것이 남습니다. ${esc(D.constants.grades.mergeCaps.text)}.</p>
     <p><b>일괄 합성</b>: 합성 탭에서 등급을 고르면 가방에 있는 그 등급 장비를 같은 장비끼리 세 개씩 한 번에 모두 합성합니다. 강화가 높은 장비가 결과로 남고 강화가 낮은 장비가 재료가 되며, 잠근 장비·착용 장비·거래 중인 장비는 빠집니다. 귀속 장비는 귀속 장비끼리 먼저 묶습니다. 합성으로 오른 장비는 같은 번에 다시 합치지 않습니다(다음 등급을 골라 한 번 더 누르면 됩니다).</p>
-    <p class="muted small">등급 한 칸은 티어 ¼칸입니다(한 칸 최소 ×${D.constants.grades.minMul}): T1·T2는 ${esc(rarName('legendary'))}이 다음 티어 ${esc(rarName('common'))}과 같습니다. 자세한 배율은 <a href="#/drops#grades">드랍률</a>의 장비 등급을 보세요.</p>
+    <p class="muted small">등급별 기본값은 장비마다 다릅니다. 아이템 페이지의 등급별 수치와 <a href="#/drops#grades">장비 등급</a>을 보세요.</p>
 
     <h2 id="relics">유물</h2>
-    <p><b>Lv ${D.relics.level}</b>부터 ESC 메뉴의 <b>유물</b> 창에서 ${esc(D.gems.name)}으로 유물을 뽑습니다(1회 ${D.relics.drawCost}개, 한 번에 ${D.relics.draws.map((n) => `${n}회`).join('·')}). 최대 <b>${D.relics.slots}개</b>를 장착하면 아래 능력치가 오릅니다. 유물은 가방 밖 보관함(최대 ${D.relics.cap}개)에 있고 거래·판매할 수 없습니다.</p>
+    <p><b>${fmtLevel(D.relics.level, "Lv ")}</b>부터 ESC 메뉴의 <b>유물</b> 창에서 ${esc(D.gems.name)}으로 유물을 뽑습니다(1회 ${D.relics.drawCost}개, 한 번에 ${D.relics.draws.map((n) => `${n}회`).join('·')}). 최대 <b>${D.relics.slots}개</b>를 장착하면 아래 능력치가 오릅니다. 유물은 가방 밖 보관함(최대 ${D.relics.cap}개)에 있고 거래·판매할 수 없습니다.</p>
     <p><b>대량 소환</b>(${D.relics.bulk.map((n) => `${n}회`).join('·')}): 소환하다 보관함이 차면 거기까지만 소환하고, 남은 회차는 ${esc(D.gems.name)}·소환권을 쓰지 않습니다. ${D.relics.draws.filter((n) => !D.relics.bulk.includes(n)).map((n) => `${n}회`).join('·')} 소환은 보관함에 그만큼 자리가 없으면 소환되지 않습니다.</p>
-    <p><b>1번 칸은 계정 공용</b>: 1번 칸에 낀 유물은 같은 계정의 모든 캐릭터가 효과를 받습니다(Lv ${D.relics.level} 미만 캐릭터도). 1번 칸에 끼면 그 유물은 캐릭터 보관함을 떠나 계정에 있고, 이미 있던 1번 칸 유물은 끼는 캐릭터의 보관함으로 돌아옵니다. 빼면 뺀 캐릭터의 보관함으로 들어갑니다(끼고 빼기는 Lv ${D.relics.level}부터).</p>
+    <p><b>1번 칸은 계정 공용</b>: 1번 칸에 낀 유물은 같은 계정의 모든 캐릭터가 효과를 받습니다(${fmtLevel(D.relics.level, "Lv ")} 미만 캐릭터도). 1번 칸에 끼면 그 유물은 캐릭터 보관함을 떠나 계정에 있고, 이미 있던 1번 칸 유물은 끼는 캐릭터의 보관함으로 돌아옵니다. 빼면 뺀 캐릭터의 보관함으로 들어갑니다(끼고 빼기는 ${fmtLevel(D.relics.level, "Lv ")}부터).</p>
     <p><b>장착 프리셋</b>: 장착 칸 오른쪽 위의 프리셋 단추 ${D.relics.presets}개로 1·2·3번 칸 조합을 저장해 두고 한 번에 갈아 낍니다(캐릭터마다). 1번 공용 칸도 프리셋마다 바뀌고, 원래 있던 공용 칸 유물은 그 캐릭터 보관함으로 돌아옵니다. 공용 칸을 정하지 않은 프리셋이거나 다른 캐릭터가 넣은 공용 칸 유물이면 그대로 두고, 그새 합성 등으로 없어진 유물 칸은 비어서 낍니다. 어느 프리셋에든 들어 있는 유물은 합성 재료로 쓰이지 않습니다.</p>
-    <p>필드 정예 몬스터를 잡으면 Lv ${D.relics.level} 이상이면서 처치에 함께한 사람마다 <b>${pct(D.relics.eliteDrop.chance)}</b> 확률로 유물 1개가 보관함에 바로 들어옵니다(${D.relics.eliteDrop.grades.map((g) => `${esc(rarName(g.id))} ${pct(g.rate)}`).join(' · ')}). 보관함이 가득 차 있으면 나오지 않습니다.</p>
+    <p>필드 정예 몬스터를 잡으면 ${fmtLevel(D.relics.level, "Lv ")} 이상이면서 처치에 함께한 사람마다 <b>${spanPct(D.relics.eliteDrop)}</b> 확률로(정예 원종 레벨 기준, ${fmtLevel(D.relics.eliteDrop.fromLevel)} 미만 없음) 유물 1개가 보관함에 바로 들어옵니다(${D.relics.eliteDrop.grades.map((g) => `${esc(rarName(g.id))} ${pct(g.rate)}`).join(' · ')}). 보관함이 가득 차 있으면 나오지 않습니다.</p>
     <p><b>천장</b>: 캐릭터마다 ${D.relics.pity.map((t) => `마지막 ${esc(rarName(t.id))} 이상 뒤로 뽑은 횟수`).join('와 ')}를 셉니다(${esc(D.gems.name)}·유물 소환권, ${D.relics.draws.map((n) => `${n}회`).join('·')} 뽑기 모두 회차마다 1). ${D.relics.pity.map((t) => `<b>${t.at}번째</b> 뽑기는 <span class="rar-${t.id}">${esc(rarName(t.id))}</span> 이상 확정`).join(', ')}이고(둘이 겹치면 높은 쪽), 확정 회차의 등급은 그 이상 등급끼리 원래 확률 비율대로 정해집니다(${D.relics.pity.map((t) => `${esc(rarName(t.id))} 확정: ${t.grades.map((g) => `${esc(rarName(g.id))} ${pct(g.rate)}`).join(' · ')}`).join(' / ')}). ${esc(rarName('epic'))} 이상이 나오면 ${esc(rarName('epic'))} 횟수를, ${esc(rarName('legendary'))} 이상이 나오면 두 횟수를 모두 처음부터 셉니다. 합성·정예 몬스터 드랍은 세지 않습니다. 진행은 유물 창 소환 띠에 보입니다. 천장이 생기기 전(2026-10-07)에 뽑은 횟수도 소급합니다: 그 뒤 처음 접속할 때 밀린 만큼 전설·영웅 유물을 한 번 넣어 드립니다(뽑은 횟수는 보관함 유물 수로 추정).</p>
-    <p><b>전설 유물 확정권</b>(루비 상점 「유물 패키지」): Lv ${D.relics.level}부터 가방에서 사용하면 <span class="rar-legendary">${esc(rarName('legendary'))}</span> 유물 1개(종류 무작위)를 바로 얻습니다. 뽑기가 아니라서 천장 횟수에는 들어가지 않고, 보관함이 가득 차 있으면 쓸 수 없습니다. 거래·판매할 수 없습니다.</p>
+    <p><b>전설 유물 확정권</b>(루비 상점 「유물 패키지」): ${fmtLevel(D.relics.level, "Lv ")}부터 가방에서 사용하면 <span class="rar-legendary">${esc(rarName('legendary'))}</span> 유물 1개(종류 무작위)를 바로 얻습니다. 뽑기가 아니라서 천장 횟수에는 들어가지 않고, 보관함이 가득 차 있으면 쓸 수 없습니다. 거래·판매할 수 없습니다.</p>
     <div class="grid g2">
       <div class="card">
         <h3>등급 · 뽑기 · 합성 확률</h3>
@@ -2019,18 +2371,41 @@ function pageGrowth() {
     ${table(['유물', '능력치', ...D.relics.grades.map((g) => ({ t: `<span class="rar-${g.id}">${esc(rarName(g.id))}</span>`, c: 'r' }))], D.relics.types.map((t) => tr([esc(t.name), esc(t.stat), ...t.values.map((v) => R(`+${v}${t.unit}`))])))}
     <p class="muted small" style="margin-top:8px">공격력은 물리·마법 공격력에 모두 곱합니다. 공격 속도는 기본 공격 재사용 대기를 줄입니다. 다중 사격은 투사체 직업이면 기본 공격 투사체가 한 발 더 나가고, 근접 직업이면 기본 공격을 한 번 더 휘두릅니다. 장착 유물을 모두 더해도 공격 속도는 +${D.relics.fxCap.aspdPct}%, 스킬 재사용 대기 감소(가속 포함)는 −${D.relics.fxCap.cdrPct}%까지만 칩니다. 경험치 유물은 <a href="#/growth#exp-bonus">경험치 배율</a>에 더하고, 베리 유물은 몬스터를 잡을 때 받는 베리에만 붙습니다(상점 판매가는 그대로).</p>
 
+    ${runesSection()}
+
     <h2 id="codex">도감</h2>
-    <p><b>Lv ${D.codex.level}</b>부터 ESC 메뉴의 <b>도감</b> 창에서 가방에 든 <a href="#/drops#raid-sets">레이드 장비</a>를 등록합니다. 등록한 장비는 가방에서 <b>사라지고</b>, 같은 종류는 한 번만 등록합니다(강화·제련 단계는 상관없음). 도감은 <b>계정 공용</b>이라 같은 계정의 모든 캐릭터가 효과를 받습니다(Lv ${D.codex.level} 미만 캐릭터도).</p>
+    <p><b>${fmtLevel(D.codex.level, "Lv ")}</b>부터 ESC 메뉴의 <b>도감</b> 창에서 가방에 든 <a href="#/drops#raid-sets">레이드 장비</a>를 등록합니다. 등록한 장비는 가방에서 <b>사라지고</b>, 같은 종류는 한 번만 등록합니다(강화·제련 단계는 상관없음). 도감은 <b>계정 공용</b>이라 같은 계정의 모든 캐릭터가 효과를 받습니다(${fmtLevel(D.codex.level, "Lv ")} 미만 캐릭터도).</p>
     <p>칸 하나마다 <b>${esc(D.codex.perItem)}</b>이고, 레이드마다 부위 무리(무기 · 갑옷·목걸이 · 보조 장비)를 다 채우면 완성 보너스가 붙습니다. 무기는 <b>자기 직업 무기 1종</b>만 등록하고 효과도 그것만 셉니다(다른 직업 무기는 그 직업 캐릭터가 셉니다. 레이드 무기가 없는 대장장이는 아무 직업 무기 1종). ${D.codex.total}칸을 모두 채우면 <b>${D.codex.full.map(esc).join(' · ')}</b>입니다. 최종 공격력은 물리·마법 공격력에 곱하고, 공격 속도·재사용 대기 감소는 유물과 합쳐 같은 상한까지만 칩니다.</p>
     ${note('다른 캐릭터에게서 넘어온 장비(1:1 거래 · 거래소 구매 · 편지 첨부 · 길드 창고 꺼내기)와 귀속 장비, 초월한 장비는 등록할 수 없습니다. 같은 계정 캐릭터끼리의 거래·거래소·계정 창고는 괜찮습니다. 거래로 받은 장비는 툴팁에 표시됩니다.')}
-    ${table(['레이드', '무리', '장비', { t: '완성 보너스', c: 'r' }], D.codex.sets.flatMap((s) => s.groups.map((g, i) => tr([i === 0 ? `<b>${esc(s.raidName)}</b><br><span class="muted small">Lv ${s.reqLevel}</span>` : '', esc(g.name), g.items.map((id) => itemLink(id)).join(' '), R(esc(g.bonus))]))))}
+    ${table(['레이드', '무리', '장비', { t: '완성 보너스', c: 'r' }], D.codex.sets.flatMap((s) => s.groups.map((g, i) => tr([i === 0 ? `<b>${esc(s.raidName)}</b><br><span class="muted small">${fmtLevel(s.reqLevel, "Lv ")}</span>` : '', esc(g.name), g.items.map((id) => itemLink(id)).join(' '), R(esc(g.bonus))]))))}
+    <h3>장비 조건 목표</h3>
+    <p>기본 도감과 별개로, 같은 장비 하나가 목표의 강화·초월 조건을 모두 채우면 등록할 수 있습니다. 목표마다 한 번씩 등록하며, 등록한 장비는 사라지고 계정 공용 효과가 더해집니다. 이 목표에는 초월한 장비도 등록할 수 있습니다.</p>
+    ${conditionTable(D.codex.conditions)}
+    ${D.codex.gear ? gearCodexSection(D.codex.gear) : ''}
+
+    <h2 id="sunken-trace">침몰의 흔적</h2>
+    <p><b>${fmtLevel(trace.level, "Lv ")}</b>부터 ESC 메뉴의 <b>침몰의 흔적</b> 창을 엽니다. 계정 공용 판은 <b>${trace.board.slotCount}칸</b>이며, 기본 <b>${trace.board.baseSelectionLimit}칸</b>까지 선택합니다. 첫 판은 ${trace.board.initialBoardFree ? '무료' : `갱신 비용(${costText(trace.board.refreshCost) || '무료'})으로 생성`}입니다. 유품과 ${itemLink('memory_ember')}를 얻을 수 있습니다.</p>
+    <p><b>고른 칸과 관계없이 판 전체에서 한 칸이 뽑힙니다.</b> 고른 칸이 뽑히면 그 칸의 보상을 받고, 아니면 비용만 씁니다. 같은 보상이 여러 칸에 있어도 뽑힌 칸을 골랐는지로 정합니다.</p>
+    <p>먼저 판에 있는 성급 중 하나를 아래 비중으로 뽑고(판에 없는 성급은 뺍니다), 그 성급의 칸 중 하나를 같은 확률로 뽑습니다. <b>칸 성급은 초월 별과 다르며</b>, 기억의 불씨 수량에 성급 단서가 있으면 즉시 보입니다. 그 밖의 칸은 식별할 수 있습니다. 식별은 판마다 <b>${trace.identify}번</b>이고, 새 판으로 바꾸면 선택·식별이 초기화됩니다.</p>
+    ${trace.drawMass ? table(['선택', ...trace.starRules.map(s => ({ t: s.star + '성 비중', c: 'r' }))], Object.entries(trace.drawMass).map(([n, rows]) => tr([n + '칸', ...rows.map(s => R(fmt(s.drawMassWeight)))]))) : table(['칸 성급', '추첨 비중'], trace.starRules.map(s => tr([s.star + '성', R(fmt(s.drawMassWeight))])))}
+    ${trace.hints?.length ? table(['기억의 불씨', '공개되는 칸 성급'], trace.hints.map(h => tr([h.reward.qty + '개', h.star + '성']))) : ''}
+    <h3>비용</h3>
+    ${table(['선택 칸 수', '추첨 비용'], Object.entries(trace.board.drawCost).map(([n, cost]) => tr([`${n}칸`, costText(cost) || '무료'])))}
+    <p>판 갱신: <b>${costText(trace.board.refreshCost) || '무료'}</b>. 추첨해도 판은 그대로이며, 다시 추첨할 때마다 비용이 듭니다.</p>
+    ${trace.drawMass ? '<p>신규 선택권은 기본 칸을 넘겨 고른 칸마다 1장을 씁니다. 구 선택권은 추가 2칸까지 한 번에 1장을 씁니다.</p>' : trace.extraPicks.map((p) => `<p>추가 선택권으로 기본 상한보다 <b>${p.extraSlots}칸</b> 더 고를 수 있습니다. 기본 상한을 넘겨 추첨할 때 <b>${p.unitsPerDraw}회</b>를 쓰며, 기본 상한 안에서 고르면 쓰지 않습니다.</p>`).join('')}
+    <h3>유품 목록</h3>
+    ${table(['묶음', '유품'], trace.relics.map((r) => tr([esc(trace.themes[r.theme]), itemLink(r.itemId)])))}
+    <p>유품은 장착하지 않는 계정 귀속 수집품입니다. 같은 계정 창고에 보관할 수 있으며, 대장장이에게서 강화·각성·초월한 뒤 아래 목표에 등록합니다.</p>
+    <h3>유품 등록 목표</h3>
+    <p>같은 유품 하나가 강화·초월 조건을 모두 채워야 합니다. 목표마다 한 번씩 등록하며, 등록한 유품은 사라집니다. 등록 효과는 도감 효과에 더해져 계정의 모든 캐릭터가 받습니다.</p>
+    ${conditionTable(trace.collection)}
 
     <h2 id="fade">페이드</h2>
-    <p>계정 캐릭터들의 레벨을 모두 더한 뒤 <b>가장 높은 캐릭터 하나</b>의 레벨을 뺀 값이 <b>${D.codex.fade.step}</b> 오를 때마다 최종 공격력 <b>+${D.codex.fade.stepPct}%</b>, 최대 <b>+${D.codex.fade.max}%</b>입니다. 계정의 모든 캐릭터가 같은 값을 받고, 다른 캐릭터가 레벨을 올리면 바로 반영됩니다. 능력치 창의 <b>계정 보너스</b>와 도감 창에서 지금 값과 다음 단계까지 남은 레벨을 볼 수 있습니다.</p>
-    <p class="muted small">예: Lv 300 · 250 · 150 캐릭터가 있으면 250 + 150 = 400 → 최종 공격력 +${4 * D.codex.fade.stepPct}%.</p>
+    <p>계정 캐릭터들의 ${D.levelBands ? '성장 칸을' : '레벨을'} 모두 더한 뒤 <b>가장 높은 캐릭터 하나</b>의 ${D.levelBands ? '성장 칸을' : '레벨을'} 뺀 값이 <b>${D.codex.fade.step}</b> 오를 때마다 최종 공격력 <b>+${D.codex.fade.stepPct}%</b>, 최대 <b>+${D.codex.fade.max}%</b>입니다. 계정의 모든 캐릭터가 같은 값을 받고, 다른 캐릭터가 레벨을 올리면 바로 반영됩니다. 능력치 창의 <b>계정 보너스</b>와 도감 창에서 지금 값과 다음 단계까지 남은 ${D.levelBands ? '성장 칸을' : '레벨을'} 볼 수 있습니다.</p>
+    <p class="muted small">예: ${D.levelBands ? '성장 300 · 250 · 150칸' : 'Lv 300 · 250 · 150'} 캐릭터가 있으면 250 + 150 = 400 → 최종 공격력 +${4 * D.codex.fade.stepPct}%.</p>
 
     <h2 id="pets">펫</h2>
-    <p><b>Lv ${D.pets.level}</b>부터 ESC 메뉴의 <b>펫</b> 창을 씁니다. 펫·소환 레벨·주머니(소라고둥·펫 간식·선택권)는 <b>계정 공용</b>이라 같은 계정의 모든 캐릭터가 장착 펫 효과를 받습니다. ${itemLink('pet_shell')} · ${itemLink('pet_snack')} · 펫 선택권은 가방에 귀속 아이템으로 들어오고, 펫 창을 열면 계정 주머니로 옮겨집니다.</p>
+    <p><b>${fmtLevel(D.pets.level, "Lv ")}</b>부터 ESC 메뉴의 <b>펫</b> 창을 씁니다. 펫·소환 레벨·주머니(소라고둥·펫 간식·선택권)는 <b>계정 공용</b>이라 같은 계정의 모든 캐릭터가 장착 펫 효과를 받습니다. ${itemLink('pet_shell')} · ${itemLink('pet_snack')} · 펫 선택권은 가방에 귀속 아이템으로 들어오고, 펫 창을 열면 계정 주머니로 옮겨집니다.</p>
     <p>장착 펫(최대 <b>${D.pets.slots}칸</b>, 가진 펫 레벨 합 ${D.pets.slotUnlock.slice(1).join(' · ')}에 칸이 열림)마다 <b>최종 공격력 × (1 + 펫 공격력%)</b> — 다른 효과를 모두 더한 뒤에 <b>곱합니다</b>. ${esc(D.pets.grades.find((g) => g.id === 'unique').name)} 펫은 Lv1부터 +${D.pets.grades.find((g) => g.id === 'unique').atk[0]}%이고 특수 능력이 둘 붙습니다. 특수 능력은 전투 효과뿐이고 유물과 같은 상한을 받습니다.</p>
     ${petColTop ? `<p><b>도감 보너스</b>: 가진 펫 레벨의 합(도감 레벨 — 장착하지 않은 펫도 셉니다)이 ${petCol[0].level} 오를 때마다 <b>최종 공격력 +${petCol[0].atkPct}%</b>, 최대 <b>+${petColTop.atkPct}%</b>(도감 레벨 ${petColTop.level} = 펫 ${D.pets.list.length}마리 모두 Lv${Math.round(petColTop.level / D.pets.list.length)})입니다. 장착과 상관없이 받고, 장착 펫 배율과 따로 곱합니다.</p>` : ''}
     <ul>
@@ -2049,10 +2424,10 @@ function pageGrowth() {
 
     <h2 id="scroll">${itemLink(D.scrolls.id)} 얻는 곳</h2>
     <ul class="plain">
-      <li>필드 일반 몬스터: 처치마다 약 ${pct(D.scrolls.fieldDrop)}. 정예·섬 보스${D.islands.some((isl) => isl.chestLoot) ? '·보물상자' : ''}는 더 많이 줍니다(몬스터 이름의 드랍표 참고).</li>
+      <li>필드 몬스터마다 강화서가 떨어질 확률과 수량이 다릅니다. 몬스터 이름을 누르면 확인할 수 있습니다.</li>
       <li>${esc(D.infinite.name)}: 보스 웨이브(${D.scrolls.infinite.bossEvery}웨이브마다) 클리어 때 ${D.scrolls.infinite.perBoss}장 × (웨이브 ÷ ${D.scrolls.infinite.bossEvery}).</li>
-      <li>일일 던전: ${D.scrolls.dungeons.map((d) => `${esc(d.name)} 보스 웨이브 ${d.perBoss}장`).join(' · ')}.</li>
-      <li>레이드 클리어 고정 보상: ${D.scrolls.raids.map((r) => `${esc(r.name)} ${r.qty}장`).join(' · ')}.</li>
+      <li>일일 던전: ${D.scrolls.dungeons.map((d) => `${esc(d.name)} 최종 보스 ${d.min}~${d.max}장(입장 파티 평균 레벨)`).join(' · ')}.</li>
+      ${D.scrolls.raids.length ? `<li>레이드 클리어 고정 보상: ${D.scrolls.raids.map((r) => `${esc(r.name)} ${r.qty}장`).join(' · ')}.</li>` : ''}
       <li>필드 보스 원정 보상(기여 지분 이상).</li>
       <li>상점에서는 팔지 않습니다.</li>
     </ul>
@@ -2084,11 +2459,11 @@ function expBonusSection() {
     <p>아래 보너스는 서로 곱하지 않고 <b>더합니다</b>: 배율 = 1 + 보너스 합. 예를 들어 정각 이벤트 중에 사료와 모험가 월정액이 함께 붙으면 ×${fmt(example)}입니다. 지금 붙는 합산 배율은 경험치 바에 보입니다.</p>
     ${table(['보너스', { t: '더하는 값', c: 'r' }, '조건·기간'], rows)}
     <ul class="plain small" style="margin-top:12px">
-      <li><b>붙는 보상</b>: 몬스터 처치 · 레이드 클리어 · 던전 웨이브(${esc(lvDg?.name ?? '레벨업 던전')} 제외) · 필드 보스 원정 경험치.</li>
-      <li><b>붙지 않는 보상</b>: 퀘스트 보상 · 레이드·필드 보스 원정 성장 보너스 · ${esc(lvDg?.name ?? '레벨업 던전')} · <a href="#/world#tavern">선술집 의뢰</a>.</li>
-      ${x.firstChar?.mul ? `<li><b>첫 캐릭터 ×${fmt(x.firstChar.mul)}</b>: 계정에 Lv${x.firstChar.level} 캐릭터가 없으면 처음 만든 캐릭터(대장장이·연금술사 제외)는 퀘스트·선술집·성장 보너스를 포함한 모든 경험치를 ${fmt(x.firstChar.mul)}배 받습니다. 위 배율과 곱하고, Lv${x.firstChar.level}이 되면 끝납니다. 생활 경험치에는 붙지 않습니다.</li>` : ''}
+      <li>자신보다 강한 몬스터의 기본 처치 경험치는 내 레벨 같은 등급 몬스터의 최대 ${fmt(D.constants.higherMobXpCap)}배입니다. 파티 분배와 보너스는 그 뒤에 적용합니다.</li>
+      <li><b>붙는 보상</b>: 몬스터 처치 · 레이드 클리어 · 필드 보스 원정 경험치.</li>
+      <li><b>붙지 않는 보상</b>: 퀘스트 보상 · ${esc(lvDg?.name ?? '레벨업 던전')} · <a href="#/world#tavern">선술집 의뢰</a>.</li>
       ${huntBonusNames().length ? `<li>고레벨 사냥터의 ${huntBonusNames().join('·')} 보너스도 처치 경험치 배율에 더합니다.</li>` : ''}
-      <li>운영자 확률 이벤트에는 경험치 말고도 ${ev.kinds.filter((k) => k.id !== 'exp').map((k) => esc(k.label)).join(' · ')} 배율이 있습니다. 확률은 배율만큼 곱하되 100%를 넘지 않고, 불운 보정(천장)은 곱하지 않습니다. 핫타임 드랍 배율은 운영자 드랍 이벤트와 곱하고, 전리품·장비 등급 말고도 젬·유물·태초의 검 같은 드랍 확률에 모두 붙습니다(앱솔루트 장비·레이드 보스 재료 제외 · 무료 루비는 배율 없음). 운영자 이벤트는 서버가 다시 켜지면 끝나고, 정각 이벤트·핫타임은 다시 켜진 서버가 그 시간대 안이면 남은 시간만큼 다시 켭니다.</li>
+      <li>운영자 확률 이벤트에는 경험치 말고도 ${ev.kinds.filter((k) => k.id !== 'exp').map((k) => esc(k.label)).join(' · ')} 배율이 있습니다. 확률은 배율만큼 곱하되 100%를 넘지 않고, 불운 보정(천장)은 곱하지 않습니다. 핫타임 드랍 배율은 운영자 드랍 이벤트와 곱하고, 전리품·장비 등급 말고도 젬·유물·태초의 검 같은 드랍 확률에 모두 붙습니다(앱솔루트 장비·레이드 보스 재료 제외 · 무료 루비는 핫타임 드랍 배율 적용). 운영자 이벤트는 서버가 다시 켜지면 끝나고, 정각 이벤트·핫타임은 다시 켜진 서버가 그 시간대 안이면 남은 시간만큼 다시 켭니다.</li>
     </ul>`;
 }
 /** 칭호: 이름 장식(능력치 없음). 얻는 법은 build.ts가 정의에서 만든다 */
@@ -2098,33 +2473,34 @@ function titlesSection() {
     <p>칭호는 능력치 효과가 없는 이름 장식입니다. 가진 칭호 중 하나를 스탯 창에서 골라 달거나 뗍니다. 달고 있는 칭호는 이름표, 채팅(<b>[칭호]이름</b>), 접속자 목록, 장비 보기에 보입니다. 서버 최초 칭호는 처음 달성한 사람(파티)에게만 나갑니다.</p>
     ${table(['칭호', '얻는 법', '설명'], D.titles.map((t) => tr([`<b style="color:${esc(t.color)}">${esc(t.name)}</b>`, esc(t.how), `<span class="small">${esc(t.desc)}</span>`])))}`;
 }
-function enhRankOptions() {
-  const rows = [...D.awaken.tiers.map((r) => ({ ...r, group: '티어 장비' })), ...D.awaken.raidSets.map((r) => ({ ...r, group: '레이드 세트' }))].sort((a, b) => a.rank - b.rank);
-  return rows.map((r) => `<option value="${r.rank}" ${r.rank === growthState.rank ? 'selected' : ''}>순위 ${r.rank} · ${esc(r.label)}</option>`).join('');
+function enhGradeOptions() {
+  return D.enhance.byGrade.map((g) => `<option value="${esc(g.id)}" ${g.id === growthState.grade ? 'selected' : ''}>${esc(g.name)}</option>`).join('');
 }
 function enhanceTable() {
-  const t = growthState.rank;
+  const grade = D.enhance.byGrade.find((g) => g.id === growthState.grade) ?? D.enhance.byGrade[0];
+  const extra = grade.steps.map((row) => costText(row.extra));
+  const hasExtra = extra.some(Boolean);
   let cumA = 0, cumG = 0, cumS = 0;
   const prev = { a: 0, g: 0, s: 0 };
-  const rows = D.enhance.map((e) => {
+  const rows = D.enhance.steps.map((e, i) => {
     const p = e.rate / 100;
-    const cost = Math.round(e.goldPerRank * t);
+    const { gold: cost, scrolls } = grade.steps[i];
     const drop = e.failTo < e.from;
     // 한 단계 올리는 기대 비용: 실패해 내려가면 아래 단계를 다시 올려야 한다
     const a = drop ? (1 + (1 - p) * prev.a) / p : 1 / p;
     const g = drop ? (cost + (1 - p) * prev.g) / p : cost / p;
-    const s = drop ? (e.scrolls + (1 - p) * prev.s) / p : e.scrolls / p;
+    const s = drop ? (scrolls + (1 - p) * prev.s) / p : scrolls / p;
     prev.a = a; prev.g = g; prev.s = s;
     cumA += a; cumG += g; cumS += s;
-    return tr([R(`+${e.from} → +${e.to}`), R(`${e.rate}%`), e.failTo === e.from ? '유지' : `<span style="color:var(--bad)">+${e.failTo}로 하락</span>`, R(fmt(cost)), R(e.scrolls), R(fmt(Math.round(cumA * 10) / 10)), R(fmt(Math.round(cumG))), R(fmt(Math.round(cumS * 10) / 10))]);
+    return tr([R(`+${e.from} → +${e.to}`), R(`${e.rate}%`), e.failTo === e.from ? '유지' : `<span style="color:var(--bad)">+${e.failTo}로 하락</span>`, R(fmt(cost)), R(scrolls), ...(hasExtra ? [extra[i] || '—'] : []), R(fmt(Math.round(cumA * 10) / 10)), R(fmt(Math.round(cumG))), R(fmt(Math.round(cumS * 10) / 10))]);
   });
-  return table([{ t: '단계', c: 'r' }, { t: '성공률', c: 'r' }, '실패하면', { t: '1회 베리', c: 'r' }, { t: '강화서', c: 'r' }, { t: '누적 기대 시도', c: 'r' }, { t: '누적 기대 베리', c: 'r' }, { t: '누적 기대 강화서', c: 'r' }], rows);
+  return table([{ t: '단계', c: 'r' }, { t: '성공률', c: 'r' }, '실패하면', { t: '1회 베리', c: 'r' }, { t: '강화서', c: 'r' }, ...(hasExtra ? ['추가 비용'] : []), { t: '누적 기대 시도', c: 'r' }, { t: '누적 기대 베리', c: 'r' }, { t: '누적 기대 강화서', c: 'r' }], rows);
 }
 function bindGrowth() {
-  document.getElementById('enh-tier').addEventListener('input', (e) => { growthState.rank = Number(e.target.value); document.getElementById('enh-table').innerHTML = enhanceTable(); });
+  document.getElementById('enh-tier').addEventListener('input', (e) => { growthState.grade = e.target.value; document.getElementById('enh-table').innerHTML = enhanceTable(); });
   const jump = document.getElementById('exp-jump');
   jump.addEventListener('input', () => {
-    const lv = Math.min(D.meta.maxLevel, Math.max(1, Math.floor(Number(jump.value) || 1)));
+    const lv = inputLevel(jump.value);
     document.querySelector('#exp-wrap tr.hl')?.classList.remove('hl');
     const row = document.getElementById(`lv-${lv}`);
     growthState.level = lv;
@@ -2204,12 +2580,12 @@ function buildSearch() {
   const ph = (name) => `<span class="ico sm ph">${icon(name)}</span>`;
   const entries = [];
   const add = (group, name, href, kind, iconHtml, text = '', keys = '', cls = '') => entries.push({ group, name, href, kind, icon: iconHtml, text, cls, keys: fold(keys).t, nameF: fold(name), nameC: fold(name, true), textF: fold(text) });
-  for (const [page, fn] of [['damage', pageDamage], ['drops', pageDrops], ['growth', pageGrowth], ['classes', pageClasses], ['world', pageWorld]]) {
+  for (const [page, fn] of [['damage', pageDamage], ['drops', pageDrops], ['growth', pageGrowth], ['classes', pageClasses], ['world', pageWorld], ...(D.lanes ? [['lanes', pageLanes]] : []), ...(D.hills ? [['hills', pageHills]] : []), ...(D.homes ? [['homes', pageHomes]] : [])]) {
     const body = new DOMParser().parseFromString(`<body>${fn()}</body>`, 'text/html').body;
     for (const s of sectionize(body)) add('문서', s.title || TITLES[page], s.id ? `#/${page}#${s.id}` : `#/${page}`, TITLES[page], ph('scroll-text'), s.text, TITLES[page]);
   }
   add('문서', TITLES.feedback, '#/feedback', '익명 의견 남기기', ph('message-square'), '버그 제보 건의 밸런스 의견 위키 오류', '피드백 게시판 건의 버그 제보 문의');
-  add('문서', TITLES.guide, '#/guide', '레벨마다 갈 사냥터 · 열리는 콘텐츠', ph('map'), D.unlocks.map((u) => `Lv${u.level} ${u.name}`).join(' · '), '길잡이 가이드 공략 초보 뉴비 처음 육성 순서 사냥터 레벨업 어디서');
+  add('문서', TITLES.guide, '#/guide', '레벨마다 갈 사냥터 · 열리는 콘텐츠', ph('map'), D.unlocks.map((u) => `${fmtLevel(u.level)} ${u.name}`).join(' · '), '길잡이 가이드 공략 초보 뉴비 처음 육성 순서 사냥터 레벨업 어디서');
   add('문서', TITLES.news, '#/news', `최근 패치노트 ${D.news.length}개`, ph('scroll-text'), D.news.map((n) => `${n.version} ${n.title}`).join(' · '), '업데이트 패치 패치노트 소식 공지 새소식');
   for (const n of D.news) add('업데이트', `${n.version} ${n.title}`, `#/news#${n.id}`, `패치노트 · ${n.date}`, ph('scroll-text'), [...n.summary, ...n.sections.flatMap((s) => s.items)].join(' · '), '업데이트 패치 패치노트');
   const vg = D.village;
@@ -2221,75 +2597,111 @@ function buildSearch() {
   add('콘텐츠', '할로윈 사탕 모으기', '#/drops#halloween', `할로윈 사탕 교환소 · 보상 ${D.halloween.shop.length}가지`, ph('sparkles'), D.halloween.name, '할로윈 halloween 사탕 캔디 이벤트 교환소 박쥐 날개 사탕 도둑 잭오랜턴 보물');
   for (const s of D.halloween.shop) if (s.treasure) add('콘텐츠', s.treasure.name, '#/drops#halloween', `보물 · 할로윈 사탕 교환소 · 사탕 ${fmt(s.candy)}개 · ${s.limit}단계 ${s.treasure.max}`, ph('gem'), s.treasure.desc, '보물 할로윈 사탕 교환소 호박 등불');
   add('콘텐츠', '캐릭터 칸 늘리기', '#/drops#gems', `기본 ${D.charSlots.base}칸 · ${D.gems.name} ${D.charSlots.gems}개로 1칸 · 최대 ${D.charSlots.buyMax}번`, ph('gem'), '캐릭터 선택 화면 칸 늘리기', '캐릭터 슬롯 칸 추가 부캐 캐릭터 생성 자리');
-  add('콘텐츠', '농장 트랙터', '#/world#life', `${fmt(D.tractor.price)} 베리 · 이동 속도 ×${D.tractor.speedMul} · 지나가며 수확`, ph('sparkles'), D.tractor.villages.join(' · '), '트랙터 tractor 농장 탈것 경적 뒷자리');
+  add('콘텐츠', '농장 트랙터', '#/world#life', `${fmt(D.tractor.price)} 베리 · 이동 속도 ×${D.tractor.speedMul} · 지나가며 수확`, ph('sparkles'), tractorVillages().join(' · '), `트랙터 tractor 농장 탈것 경적 뒷자리${D.homes ? ' 마당' : ''}`);
   add('콘텐츠', '레이드로 이끄는 곁가지 퀘스트', '#/world#quest-lines', '심연의 원정대 · 성역 토벌 의뢰', ph('scroll-text'), [D.questLines.raidCall, ...D.questLines.bountyRaid, ...D.questLines.bountyHunt].map((id) => M.quests.get(id)?.name ?? '').join(' · '), '성역 토벌 의뢰 현상금 레이드 줄기 사냥 줄기 원정대 곁가지');
   const hb = D.huntBoard ?? null;
   if (hb) add('콘텐츠', hb.name, '#/guide', `반복 퀘스트 · 처치 경험치 +${hb.expSharePct}%`, ph('scroll-text'), [...new Set(hb.rows.map((r) => M.mobs.get(r.mob)?.name ?? ''))].join(' · '), '사냥 의뢰 반복 퀘스트 레벨 대기');
   if (D.jormungandr) add('콘텐츠', '세계뱀 요르문간드', `#/mobs/${D.jormungandr.mobId}`, '항해사 바다 레이드 · 크라켄 진주로 부른다', ph('crown'), D.jormungandr.gimmicks.map((g) => g.name).join(' · '), '요르문간드 세계뱀 바다 레이드 항해사 크라켄 진주 소환 똬리');
   for (const c of D.classes) {
     const hidden = c.id === D.blacksmith.id || c.id === D.alchemist.id;
-    const keys = c.id === D.blacksmith.id ? '대장장이히든직업제련증강' : c.id === D.alchemist.id ? '연금술사히든직업물약제조플라스크엘릭서' : '직업';
+    const bl = D.bless.classes.find((b) => b.id === c.id);
+    const keys = c.id === D.blacksmith.id ? '대장장이히든직업제련증강' : c.id === D.alchemist.id ? '연금술사히든직업물약제조플라스크엘릭서' : bl ? `직업 가호 응원 ${bl.name} 함께 잡기 경험치 강화서` : '직업';
     add(hidden ? c.name : '직업', c.name, `#/classes/${c.id}`, hidden ? `히든 직업 · ${c.role}` : `직업 · ${c.role}`, c.icon ? `<img class="ico sm" src="${esc(c.icon)}" alt="">` : ph('shield'), '', keys);
   }
   for (const r of D.blacksmith.ranks) add('숙련도', `${r.name} 대장장이`, `#/classes/${D.blacksmith.id}#mastery`, `숙련도 ${fmt(r.score)} · 전문 ${r.spec} · 제련 ${r.lines}줄 · 비용 ${r.cost}%`, ph('hammer'), `옵션 값 ${r.band} · 1인 증강 ${r.augs}개`, '숙련도랭크대장장이전문구간');
   for (const r of D.alchemist.ranks) add('숙련도', `${r.name} 연금술사`, `#/classes/${D.alchemist.id}#mastery`, `숙련도 ${fmt(r.score)}`, ph('sparkles'), '', '숙련도랭크연금술사');
   add('콘텐츠', '물약 제조', `#/classes/${D.alchemist.id}#brew`, `연금술사 · 잡화상 · 한 번에 최대 ${D.alchemist.brew.max}병`, ph('sparkles'), D.alchemist.brew.recipes.map((r) => M.items.get(r.id)?.name ?? r.id).join(' · '), '물약제조연금술사비약엘릭서최대HP최대MP');
   for (const o of D.blacksmith.options) add('제련 옵션', o.name, `#/classes/${D.blacksmith.id}#refine`, `제련 옵션 · ${o.bands.map((b) => `${b.min}~${b.max}${o.unit}`).join(' / ')}`, ph('sparkles'), o.slots.map((s) => KIND[s]).join(' · '), '제련옵션대장장이');
-  for (const b of D.branches) add('전직', b.name, `#/classes/${b.classId}#br-${b.id}`, `${classOf(b.classId).name} 전직`, ph('git-branch'), b.concept, `${classOf(b.classId).name}전직`);
+  add('콘텐츠', '목표 제련', `#/classes/${D.blacksmith.id}#refine-target`, `대장장이 제련 · T${D.blacksmith.target.minTier} 이상 · 옵션 최대 ${D.blacksmith.target.maxKeys}개 지정 · 부위별 확정 회차`, ph('hammer'), Object.keys(KIND).filter((s) => D.blacksmith.target.rows[s]).map((s) => `${KIND[s]} ${D.blacksmith.target.rows[s].pity}회`).join(' · '), '목표 제련 목표제련 확정 제련 대장장이');
+  for (const b of D.branches) add('전직', b.name, `#/classes/${b.classId}#br-${b.id}`, `${classOf(b.classId).name} 전직`, ph('git-branch'), b.concept, `${classOf(b.classId).name}전직${b.traitName ?? ''}`);
+  // 갈래 특색(BranchDef.trait): 이름으로도, 규칙에 나오는 낱말로도 찾는다
+  const TRAIT_KEYS = { embers: '화상 불 겹침 치명타 화염', frost: '빙결 얼음 얼림 서리 깨짐 기절 받는 피해 제어', rift: '미래의 나 약속 당겨 쓰기 시간 균열 지연 피해 터뜨리기 공허 시공', pack: '사냥개 개 늑대 소환수 물기' };
+  for (const b of D.branches) if (b.traitName) add('전직', b.traitName, `#/classes/${b.classId}#br-${b.id}`, `${b.name} 갈래 특색`, ph('sparkles'), b.traitDesc, `갈래특색 특색 ${b.name} ${TRAIT_KEYS[b.trait?.kind] ?? ''}`);
   for (const b of D.branches) add('전직', b.second.name, `#/classes/${b.classId}#br2-${b.id}`, `${b.name} 2차 전직`, ph('git-branch'), b.second.concept, `${classOf(b.classId).name}${b.name}2차전직`);
   for (const b of D.branches) if (b.third) add('전직', b.third.name, `#/classes/${b.classId}#br3-${b.id}`, `${b.second.name} 3차 전직`, ph('git-branch'), b.third.concept, `${classOf(b.classId).name}${b.name}3차전직`);
   const skillOwner = (s) => (s.branchId ? `·${s.third ? M.branches.get(s.branchId).third.name : s.second ? M.branches.get(s.branchId).second.name : M.branches.get(s.branchId).name}` : '');
   for (const s of D.skills) add('스킬', s.name, `#/skills/${s.id}`, `${classOf(s.classId).name}${skillOwner(s)} 스킬`, skillIcon(s, 'sm'), [s.desc, ...s.lines].join(' · '), `${classOf(s.classId).name}${skillOwner(s).slice(1)}스킬`);
-  for (const s of D.summons.list) add('소환수', s.name, '#/classes/necromancer#summons', `네크로맨서 소환수 · 최대 HP ${s.hpPct}% · ${s.lifeSec}초`, ph('skull'), s.callers.map((c) => c.name).join(' · '), '소환수해골네크로맨서');
+  for (const s of D.summons.list) if (s.classId) add('소환수', s.name, `#/classes/${s.classId}#summons`, `${classOf(s.classId).name} 소환수 · 최대 HP ${s.hpPct}% · ${s.lifeSec}초`, ph('skull'), s.callers.map((c) => c.name).join(' · '), `소환수${classOf(s.classId).name}${s.classId === 'archer' ? '사냥개늑대' : '해골'}`);
   for (const so of D.songs.list) add('노래', so.name, '#/classes/bard#songs', `바드 노래 · ${so.effect}`, so.icon ? `<img class="ico sm" src="${esc(so.icon)}" alt="">` : ph('sparkles'), so.casts.map((c) => c.skillName).join(' · '), '바드노래버프');
-  for (const it of D.items) add('아이템', it.name, `#/items/${it.id}`, `${rarName(it.rarity)} ${KIND[it.kind]}${it.reqLevel ? ` · Lv${it.reqLevel}` : ''}`, itemIcon(it, 'sm'), it.desc, `${rarName(it.rarity)}${KIND[it.kind]}${it.classId ? classOf(it.classId).name : '공용'}`, `rar-${it.rarity}`);
-  for (const m of D.mobs) add('몬스터', m.name, `#/mobs/${m.id}`, `${MOB_KIND[m.kind]} · Lv${m.level}`, ph(m.kind === 'field' ? 'skull' : 'crown'), m.islands.map(islandName).join(', '), `${MOB_KIND[m.kind]}몬스터`);
+  for (const it of D.items) add('아이템', it.name, `#/items/${it.id}`, `${rarName(it.rarity)} ${KIND[it.kind]}${it.reqLevel ? ` · ${fmtLevel(it.reqLevel)}` : ''}`, itemIcon(it, 'sm'), it.desc, `${rarName(it.rarity)}${KIND[it.kind]}${it.classId ? classOf(it.classId).name : '공용'}`, `rar-${it.rarity}`);
+  for (const m of D.mobs) add('몬스터', m.name, `#/mobs/${m.id}`, `${mobKind(m)} · ${fmtLevel(m.level)}`, ph(m.kind === 'field' ? 'skull' : 'crown'), [...m.islands.map(islandName), ...(m.explore ? [M.explore.get(m.explore)?.name ?? ''] : [])].join(', '), `${mobKind(m)}몬스터`);
   for (const i of D.islands) {
-    add('지역', i.name, `#/world#isl-${i.id}`, i.hub ? "시작 마을" : `섬 · Lv${i.levelRange[0]}~${i.levelRange[1]}`, ph('map'), '', '섬지역');
+    add('지역', i.name, `#/world#isl-${i.id}`, i.hub ? "시작 마을" : `섬 · ${levelRange(i.levelRange[0], i.levelRange[1], "Lv", "~")}`, ph('map'), '', `섬지역${i.hub && D.village.channels ? ' 마을 채널 부자동네' : ''}`);
     for (const n of i.npcs) add('NPC', n.name, `#/world#isl-${i.id}`, `${i.name} · ${ROLE[n.role] ?? n.role}`, ph('info'), '', `npc${ROLE[n.role] ?? ''}`);
     for (const qid of i.quests) {
       const q = M.quests.get(qid);
-      if (q) add('퀘스트', q.name, `#/world#isl-${i.id}`, `${q.chapter ? `${q.chapter} · ` : ''}${i.name} 퀘스트 · Lv${q.minLevel}`, ph('scroll-text'), '', `퀘스트${q.chapter ? ` ${q.chapter}` : ''}`);
+      if (q) add('퀘스트', q.name, `#/world#isl-${i.id}`, `${q.chapter ? `${q.chapter} · ` : ''}${i.name} 퀘스트 · ${fmtLevel(q.minLevel)}`, ph('scroll-text'), '', `퀘스트${q.chapter ? ` ${q.chapter}` : ''}`);
     }
   }
   const gimmickWords = (g) => (g ? ['기믹 패턴', ...new Set([...g.phases.flat(), ...g.map].map((x) => x.name))].join(' ') : '');
-  for (const r of D.raids) add('레이드', r.name, `#/world#raid-${r.id}`, `레이드 · 입장 Lv${r.minLevel}`, ph('crown'), r.phases.map((p) => p.label).join(' · '), `레이드 ${gimmickWords(r.gimmicks)}`);
-  add('레이드', D.infinite.name, `#/world#raid-${D.infinite.id}`, `웨이브 던전 · 입장 Lv${D.infinite.minLevel} · 혼자~${D.infinite.size}인`, ph('crown'), '무한 웨이브 랭킹 서버 최초 유니크', '레이드');
-  for (const d of D.dungeons.list) add('레이드', d.name, '#/world#dungeons', `일일 던전 · ${d.minLevel > 1 ? `Lv${d.minLevel}+ · ` : ''}하루 ${d.dailyLimit}번 · 혼자~${d.size}인`, ph('crown'), d.kind === 'treasure' ? '보물 던전 베리 황금 저주 힐러' : '레벨업 던전 경험치 수련', '일일던전');
-  add('레이드', D.dungeons.hidden.name, '#/world#hidden', `히든 던전 · Lv${D.dungeons.hidden.minLevel}+ · ${D.dungeons.hidden.periodHours}시간마다 필드 어딘가 입구 · ${D.dungeons.hidden.lifetimeMin}분 동안 누구나`, ph('crown'), `히든 던전 입구 포탈 공허의 군도 노크투르 봉인된 태초의 검 광석 ${D.dungeons.hidden.refRaid}`, '히든던전');
+  for (const r of D.raids) add('레이드', r.name, `#/world#raid-${r.id}`, r.closed ? '레이드 · 운영 종료' : `레이드 · 입장 ${fmtLevel(r.minLevel)}`, ph('crown'), r.phases.map((p) => p.label).join(' · '), `레이드 ${gimmickWords(r.gimmicks)}`);
+  add('레이드', D.infinite.name, `#/world#raid-${D.infinite.id}`, `웨이브 던전 · 입장 ${fmtLevel(D.infinite.minLevel)} · 혼자~${D.infinite.size}인`, ph('crown'), '무한 웨이브 랭킹 서버 최초 유니크', '레이드');
+  for (const d of D.dungeons.list) add('레이드', d.name, '#/world#dungeons', `일일 던전 · ${d.minLevel > 1 ? `${fmtLevel(d.minLevel)}+ · ` : ''}하루 ${d.dailyLimit}번 · 혼자~${d.size}인`, ph('crown'), d.kind === 'treasure' ? '보물 던전 베리 황금 저주 힐러' : '레벨업 던전 경험치 수련', '일일던전');
+  for (const d of xdList()) add('레이드', d.name, `#/explore/${d.id}`, `탐험 던전 · ${fmtLevel(d.minLevel)}+ · 1~${d.partyMax}인 · 계정마다 하루 한 번 보상`, ph('crown'), [d.entrance.island, d.entrance.npc, ...d.areas.map((a) => a.name), ...d.traps.map((k) => XD_TRAP[k]?.[0] ?? ''), M.mobs.get(d.midBoss.id)?.name ?? d.midBoss.name, M.mobs.get(d.boss.id)?.name ?? d.boss.name].join(' · '), '탐험 던전 탐험던전 성 함정 열쇠 손잡이 샹들리에 숨은 상자 도안 칭호 선술집 브람');
+  if (D.lanes) add('콘텐츠', '뱃길', '#/lanes', `배를 직접 몰아 섬 사이 이동 · 부두 ${D.lanes.ports.length}곳`, ph('map'), [...D.lanes.ports.map((p) => p.name), ...D.lanes.sights].join(' · '), '뱃길 항해 배 선착장 부두 섬 이동 뱃사공 떠다니는 상자 통나무 병 편지 자동 항해 볼거리');
+  if (D.hills) {
+    add('지역', D.hills.name, '#/hills', `생활 지역 · ${fmtLevel(D.hills.minLevel)}+ · 나무 베기 · 돌·광석 캐기`, ph('map'), [...D.hills.places, ...D.hills.nodes.map((n) => n.name), ...D.hills.ores.map((o) => o.name)].join(' · '), '노을 언덕 나무 베기 벌목 통나무 돌 돌무더기 도끼 나무꾼 숨은 상자 광맥 광석 곡괭이 채굴 광산 나루 배');
+    add('NPC', D.hills.seller, '#/hills', `${D.hills.name} · ${ROLE.woodcutter}`, ph('info'), '', 'npc나무꾼도끼');
+  }
+  if (D.homes) {
+    const h = D.homes;
+    const pieceIcon = (p) => (p?.icon ? `<img class="ico sm" src="${esc(p.icon)}" alt="">` : ph('house'));
+    const yardStage = h.stages.find((s) => s.plotCells > 0);
+    add('콘텐츠', '집 짓기', '#/homes', `${h.name} · 계정마다 집 하나 · 집 ${h.stages.at(-1).stage}단계`, ph('house'), h.stages.filter((s) => s.stage > 0).map((s) => s.name).join(' · '), '집 하우징 숲 동네 땅 사기 땅지기 내 집으로 움집 짓기 집 단계 올리기 업그레이드 오두막 통나무집 돌집 큰 집 가구 마당 밭 조각 도안 작업대 보관 상자 침대 아늑함 선반 기념패 좋아요 경험치 버프');
+    for (const s of h.stages) if (s.stage > 0) add('콘텐츠', s.name, '#/homes#stages', `집 ${s.stage}단계 · ${[...s.cost.items.map((i) => `${M.items.get(i.itemId)?.name ?? i.itemId} ${fmt(i.n)}`), ...(s.cost.berry ? [WON(s.cost.berry)] : [])].join(' · ')}`, pieceIcon(h.pieces.find((p) => p.id === s.house)), `가구 칸 ${s.furniture} · 상자 ${s.chests} · 밭 칸 ${s.plotCells}${s.exp ? ` · 사냥 경험치 +${s.exp}%` : ''}`, '집 단계 올리기 업그레이드 집 짓기');
+    for (const p of h.pieces) {
+      if (p.auto) continue;
+      if (p.fx) add('콘텐츠', p.name, '#/homes#furniture', `집 가구 · ${homeFxText(p.fx)} · ${homePrice(p)}`, pieceIcon(p), '', `가구 집 가구 효과 버프 ${p.keep ? '루비 상점' : '베리'}`);
+      else add('콘텐츠', p.name, '#/homes#pieces', `마당 조각 · ${p.w}×${p.h} · ${p.limit}개까지`, pieceIcon(p), '', '집 조각 마당 꾸미기');
+    }
+    add('콘텐츠', '마당 농사', '#/homes#yard', `${h.name} 내 집 마당 · 집 ${yardStage.stage}단계부터 · 한 칸 씨앗 ${h.farmBundle}개`, ph('house'), [...new Set(h.stages.flatMap((s) => s.crops))].join(' · '), '마당 농사 밭 텃밭 농장 씨앗 심기 거두기 작물 밀 열매 호박');
+  }
+  add('레이드', D.dungeons.hidden.name, '#/world#hidden', `히든 던전 · ${fmtLevel(D.dungeons.hidden.minLevel)}+ · ${D.dungeons.hidden.periodHours}시간마다 필드 어딘가 입구 · ${D.dungeons.hidden.lifetimeMin}분 동안 누구나`, ph('crown'), `히든 던전 입구 포탈 공허의 군도 노크투르 봉인된 태초의 검 광석 ${D.dungeons.hidden.refRaid}`, '히든던전');
   add('레이드', D.augment.name, `#/world#raid-${D.augment.id}`, `웨이브 던전 베타 · ${D.augment.every}웨이브마다 증강 카드`, ph('crown'), D.augment.list.map((a) => `${a.name} ${a.desc}`).join(' · '), '레이드 증강 베타 카드');
   for (const w of D.worldBosses) add('레이드', w.name, `#/world#wb-${w.id}`, `필드 보스 원정 · ${M.mobs.get(w.bossId)?.name ?? ''}`, ph('crown'), w.phases.map((p) => p.label).join(' · '), `필드보스 월드보스 원정 ${gimmickWords(w.gimmicks)}`);
-  add('콘텐츠', D.duel.name, '#/world#duel', `PvP · ${D.duel.modes.map((m) => m.name).join(' · ')} · ${D.duel.rules.map((r) => `${r.name} Lv${r.minLevel}+`).join(' · ')}`, ph('swords'), `점수 매칭 ±${D.duel.matchRange} 결투 신청 친선 스펙 적용 동등 조건`, '결투장 PvP 대전 결투 점수 레이팅 동등결투');
+  add('콘텐츠', D.duel.name, '#/world#duel', `PvP · ${D.duel.modes.map((m) => m.name).join(' · ')} · ${D.duel.rules.map((r) => `${r.name} ${fmtLevel(r.minLevel)}+`).join(' · ')}`, ph('swords'), `점수 매칭 ±${D.duel.matchRange} 결투 신청 친선 스펙 적용 동등 조건`, '결투장 PvP 대전 결투 점수 레이팅 동등결투');
   add('콘텐츠', D.factionWar.name, '#/world#faction-war', `PvP · 매일 ${String(D.factionWar.startMin / 60).padStart(2, '0')}:00 · 인원 제한 없음 · 이긴 팀 젬 ${D.factionWar.winGems}개`, ph('swords'), `${D.factionWar.teamName.a} ${D.factionWar.teamName.b} 전투력으로 반씩 · 왼쪽 아래 「${D.factionWar.name}」에서 신청 · 인원이 적으면 ${D.guildWar.maps[1].name}`, `난투 세력전 진영전 팀전 레드팀 블루팀 PvP 전장 젬 협곡 칼바람 1라인 ${D.guildWar.maps[1].name}`);
-  add('콘텐츠', D.guildWar.name, '#/world#guild-war', `PvP · 매일 ${D.guildWar.clock.sessionMin.map((m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`).join(' · ')}${D.guildWar.beta ? ' 베타' : ''} · ${D.guildWar.starters.base} 대 ${D.guildWar.starters.base} · Lv${D.guildWar.minLevel}+`, ph('swords'), `${D.guildWar.maps[0].name} ${D.guildWar.maps[0].lanes.length}라인 · 포탑 억제기 넥서스 · 일꾼 · 판 레벨 골드 상점 · ${D.guildWar.mobName.dragon} ${D.guildWar.mobName.baron} 정글 · ${D.guildWar.match.totalSec / 60}분`, `길드전 길드 전쟁 길드대전 PvP 전장 협곡 협곡전 롤 라인 포탑 억제기 넥서스 미니언 일꾼 CS 골드 상점 아이템 레벨 해룡 드래곤 바론 리바이어던 정글 버프 정령 귀환 항복 점수판 핑 지휘관 교대 ${D.guildWar.items.map((it) => it.name).join(' ')}`);
+  add('콘텐츠', D.guildWar.name, '#/world#guild-war', `PvP · 매일 ${D.guildWar.clock.sessionMin.map((m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`).join(' · ')}${D.guildWar.beta ? ' 베타' : ''} · ${D.guildWar.starters.base} 대 ${D.guildWar.starters.base} · ${fmtLevel(D.guildWar.minLevel)}+`, ph('swords'), `${D.guildWar.maps[0].name} ${D.guildWar.maps[0].lanes.length}라인 · 포탑 억제기 넥서스 · 일꾼 · 판 레벨 골드 상점 · ${D.guildWar.mobName.dragon} ${D.guildWar.mobName.baron} 정글 · ${D.guildWar.match.totalSec / 60}분`, `길드전 길드 전쟁 길드대전 PvP 전장 협곡 협곡전 롤 라인 포탑 억제기 넥서스 미니언 일꾼 CS 골드 상점 아이템 레벨 해룡 드래곤 바론 리바이어던 정글 버프 정령 귀환 항복 점수판 핑 지휘관 교대 ${D.guildWar.items.map((it) => it.name).join(' ')}`);
   add('콘텐츠', '선술집 의뢰', '#/world#tavern', `노을마을 선술집 · ${D.tavern.rotateHours}시간마다 교체 · 개인 의뢰 ${D.tavern.personalCount}개`, ph('scroll-text'), D.tavern.tiers.map((t) => t.name).join(' · '), '선술집 의뢰 일퀘 일일 퀘스트 게시판 개인 마고');
-  add('콘텐츠', '생활(농사·광산·낚시)', '#/world#life', `${D.life.islands.mine} · ${D.life.islands.cove} · ${D.life.islands.farm} · Lv${D.life.unlockLevel}부터 · 직접 채굴·낚시·농사 · 요리·제련`, ph('scroll-text'), D.life.kinds.map((k) => k.name).join(' · '), '생활 농사 광산 낚시 수확 채굴 요리 제련 음식 노을 광산 노을 해변 낚시터 농장 마을 내 농장 부지 풍요의 삼지창');
+  add('콘텐츠', '생활(농사·광산·낚시)', '#/world#life', `${D.life.islands.mine} · ${D.life.islands.cove} · ${D.life.islands.farm} · ${fmtLevel(D.life.unlockLevel)}부터 · 직접 채굴·낚시·농사 · 요리·제련`, ph('scroll-text'), D.life.kinds.map((k) => k.name).join(' · '), '생활 농사 광산 낚시 수확 채굴 요리 제련 음식 노을 광산 노을 해변 낚시터 농장 마을 내 농장 부지 풍요의 삼지창');
   if (D.seaEvents) add('콘텐츠', '바다 이벤트', '#/world#sea-events', `깊은 바다 · ${D.seaEvents.events.length}가지 · 항해사 이점 · 바다 지역 ${D.seaEvents.regions.length}곳`, ph('scroll-text'), D.seaEvents.events.map((e) => e.name).join(' · '), `바다 이벤트 깊은 바다 해적 해적선 유령선 안개 폭풍 벼락 소용돌이 해류 물살 난파선 표류물 화약통 고래 축복 항해사 ${D.seaEvents.regions.map((r) => r.name).join(' ')}`);
-  add('콘텐츠', '서막 — 황혼에 오른 자', '#/world#prologue', `새 캐릭터 첫 입장 · ${D.prologue.island} · Lv${D.prologue.level} 3차 전직으로 지는 싸움 · 컷신 ${D.prologue.cutscenes.length}편`, ph('scroll-text'), D.prologue.cutscenes.map((c) => c.name).join(' · '), '서막 프롤로그 튜토리얼 컷신 컷씬 시네마틱 베스페르 첫 입장 건너뛰기 스토리');
+  add('콘텐츠', '서막 — 황혼에 오른 자', '#/world#prologue', `새 캐릭터 첫 입장 · ${D.prologue.island} · ${fmtLevel(D.prologue.level)} 3차 전직으로 지는 싸움 · 컷신 ${D.prologue.cutscenes.length}편`, ph('scroll-text'), D.prologue.cutscenes.map((c) => c.name).join(' · '), '서막 프롤로그 튜토리얼 컷신 컷씬 시네마틱 베스페르 첫 입장 건너뛰기 스토리');
   const cq = D.catQuests;
   add('콘텐츠', '고양이 의뢰', '#/world#cat-quests', `${cq.hall} 곁가지 퀘스트 · ${cq.ids.length}개`, ph('scroll-text'), cq.npc, '고양이 의뢰 곁가지 퀘스트 선술집 김꼴꼴');
   add('NPC', cq.npc, '#/world#cat-quests', `${cq.hall} · 퀘스트`, ph('info'), '', 'npc퀘스트고양이');
   for (const id of cq.ids) {
     const q = M.quests.get(id);
-    if (q) add('퀘스트', q.name, '#/world#cat-quests', `${cq.hall} 곁가지 · Lv${q.minLevel}`, ph('scroll-text'), '', '퀘스트고양이');
+    if (q) add('퀘스트', q.name, '#/world#cat-quests', `${cq.hall} 곁가지 · ${fmtLevel(q.minLevel)}`, ph('scroll-text'), '', '퀘스트고양이');
   }
   const so = D.social;
   add('콘텐츠', '거래소', '#/world#exchange', `수수료 ${so.exchange.feePct}% · 동시 등록 ${so.exchange.maxListings}개`, ph('coins'), '물건 올리기 판매 구매 대금', '거래소 경매장 판매 수수료');
+  add('콘텐츠', '골드', '#/growth#currency', '계정 공용 화폐 · 베리와 따로 셉니다', ph('coins'), '골드는 계정의 모든 캐릭터가 함께 쓰는 화폐입니다.', '골드 돈 화폐 재화 지갑 계정 공용');
   add('콘텐츠', '1:1 거래', '#/world#trade', `개인 거래 · 거리 ${so.trade.range} 안 · 베리 수수료 ${so.trade.feePct}%`, ph('coins'), '거래 신청 준비 확인', '거래 개인거래 교환');
   add('콘텐츠', '편지·우편함', '#/world#letter', `계정당 하루 ${so.letter.perDay}통 · 첨부 ${so.letter.attachMax}칸 + 베리`, ph('send'), '우표값 첨부 우편 받기', '편지 우편 우편함 우표 첨부');
   add('콘텐츠', '친구', '#/world#friends', `계정끼리 · 최대 ${so.friends.max}명`, ph('heart'), '친구 추가 요청 선물', '친구 요청 선물');
-  add('콘텐츠', `${D.constants.grades.absolute.name} 장비`, '#/drops#absolute', `최상위 장비 · 착용 Lv${D.constants.grades.absolute.reqLevel} · ${D.constants.grades.absolute.raids.map((r) => r.raidName).join('·')}`, ph('crown'), `유니크의 ${D.constants.grades.absolute.overUnique}배 모든 능력치 +${D.constants.grades.absolute.allStat}`, '앱솔루트 absolute 최초의 용자 황혼');
+  add('콘텐츠', `${D.constants.grades.absolute.name} 장비`, '#/drops#absolute', `최상위 장비 · 착용 ${fmtLevel(D.constants.grades.absolute.reqLevel)} · ${D.constants.grades.absolute.raids.map((r) => r.raidName).join('·')}`, ph('crown'), `유니크의 ${D.constants.grades.absolute.overUnique}배 모든 능력치 +${D.constants.grades.absolute.allStat}`, '앱솔루트 absolute 최초의 용자 황혼');
   add('콘텐츠', '파티 붐박스', '#/world#boombox', `파티 음악 · ${D.gems.name} ${D.boombox.gemPrice}개 = ${D.boombox.passMinutes}분`, ph('sparkles'), '유튜브 곡 대기열 이용권', '붐박스 음악 유튜브 노래 파티');
-  add('콘텐츠', '초월', '#/growth#transcend', `Lv${D.transcend.level} · 같은 각성 장비 둘 → ★ · 최대 ★${D.transcend.max} · 기본 능력치 최대 +${Math.round((D.transcend.mul[D.transcend.max] - 1) * 100)}%`, ph('sparkles'), '각성 장비(무기·방어구·장신구) 별 초월 등급 · 단계마다 강화서·베리', '초월 별 각성 장비 무기 방어구 장신구 합치기 transcend 강화서 베리 비용');
-  add('콘텐츠', '에고소드', '#/growth#ego', `Lv${D.ego.unlock}에 우편 · 무기 Lv 1~${D.ego.max} · 최대 = (캐릭터 Lv − 100) ÷ 4 · Lv${D.ego.max} = 각성 ${D.ego.primal}`, ph('swords'), `레벨마다 강화서·베리·보스 재료·필드 재료·각인 · 1→${D.ego.max} 강화서 ${fmt(D.ego.total.scrolls)}개 · 베리 ${fmt(D.ego.total.gold)}`, '에고소드 에고 소드 무기 레벨 성장 각인 고비 각성 에고 전 직업 공용 귀속 ego sword 강화서 베리 보스 재료 필드 재료');
-  add('콘텐츠', '도감', '#/growth#codex', `레이드 장비 등록 · Lv${D.codex.level} · 계정 공용 · ${D.codex.total}칸`, ph('scroll-text'), D.codex.full.join(' · '), '도감 컬렉션 수집 레이드 장비 등록 계정');
-  add('콘텐츠', '페이드', '#/growth#fade', `계정 레벨 합 ${D.codex.fade.step}마다 최종 공격력 +${D.codex.fade.stepPct}% · 최대 ${D.codex.fade.max}%`, ph('sparkles'), '가장 높은 캐릭터를 뺀 나머지 레벨 합', '페이드 계정 레벨 합 부캐 최종 공격력');
-  add('콘텐츠', '펫', '#/growth#pets', `Lv${D.pets.level} · 계정 공용 · 장착 ${D.pets.slots}칸 · 최종 공격력 곱연산${D.pets.collection ? ` · 도감 최대 +${D.pets.collection[D.pets.collection.length - 1].atkPct}%` : ''}`, ph('sparkles'), D.pets.list.map((p) => p.name).join(' · '), '펫 소환 소라고둥 펫 간식 선택권 유니크 펫 도감 도감 보너스 pet');
-  add('콘텐츠', '레벨 해금', '#/growth#unlocks', `레벨마다 열리는 시스템 ${D.unlocks.length}개 · 잠금 ${D.unlocks.filter((u) => u.gated).map((u) => `${u.name} Lv${u.level}`).join(' · ')}`, ph('trending-up'), D.unlocks.map((u) => `Lv${u.level} ${u.name}`).join(' · '), '레벨 해금 잠금 새 시스템 튜토리얼 안내 unlock');
-  add('콘텐츠', '시즌 보물', '#/growth#season', `주간 시즌 · 1~7일차 임무 · ${D.season.token} · 보물 2개 × ${D.season.levels}단계 · 교환소`, ph('gem'), D.season.schedule.flatMap((w) => w.treasures.map((t) => t.name)).join(' · '), '보물 사냥 시즌 주간 보물 지도 조각 교환소 길잡이 초행 season');
+  add('콘텐츠', '초월', '#/growth#transcend', `${fmtLevel(D.transcend.level)} · 같은 각성 장비 둘 → ★ · 최대 ★${D.transcend.max} · 기본 능력치 최대 +${Math.round((D.transcend.mul[D.transcend.max] - 1) * 100)}%`, ph('sparkles'), '각성 장비(무기·방어구·장신구) 별 초월 등급 · 단계마다 강화서·베리', '초월 별 각성 장비 무기 방어구 장신구 합치기 transcend 강화서 베리 비용');
+  if (D.runes) {
+    const ru = D.runes;
+    add('콘텐츠', '룬', '#/growth#runes', `${fmtLevel(ru.level)} · 무기에 1개 · ${ru.list.length}종 · 등급 ${ru.grades.length}단계 · Lv${ru.levelMax}까지`, ph('gem'), ru.list.map((r) => r.name).join(' · '), '룬 각인 증강 스킬 변형 레벨 레벨업 합성 끼우기 빼기 대궁극기 rune');
+    for (const r of ru.list) {
+      const text = r.ult ? r.ult.map((u) => `${u.skill}: ${gradeNums(u.descByGrade)}`).join(' · ') : gradeNums(r.descByGrade);
+      add('콘텐츠', r.name, '#/growth#runes', `룬 · ${r.cls ? classOf(r.cls)?.name ?? r.cls : '모든 직업'}`, ph('gem'), text, `룬 ${r.skills.map((s) => s.name).join(' ')}`);
+    }
+  }
+  add('콘텐츠', '에고소드', '#/growth#ego', `${fmtLevel(D.ego.unlock)}에 우편 · 무기 Lv 1~${D.ego.max}${D.levelBands ? ' · 캐릭터 성장 조건' : ' · 최대 = (캐릭터 Lv − 100) ÷ 4'} · Lv${D.ego.max} = 각성 ${D.ego.primal}`, ph('swords'), `레벨마다 강화서·베리·에고 소울·필드 재료·각인 · 1→${D.ego.max} 강화서 ${fmt(D.ego.total.scrolls)}개 · 베리 ${fmt(D.ego.total.gold)}`, '에고소드 에고 소드 무기 레벨 성장 각인 고비 각성 에고 전 직업 공용 귀속 ego sword 강화서 베리 보스 재료 필드 재료 에고 소울 소울 ego soul');
+  if (D.codex.gear) add('콘텐츠', '일반 장비 도감', '#/growth#codex-gear', `티어 장비 등급 칸 · ${D.codex.gear.total}칸 · 묶음 ${D.codex.gear.bundles.length}개`, ph('scroll-text'), D.codex.gear.full.join(' · '), '도감 일반 장비 등급 묶음 세트 티어 완성');
+  add('콘텐츠', '도감', '#/growth#codex', `레이드 장비 등록 · ${fmtLevel(D.codex.level)} · 계정 공용 · ${D.codex.total}칸`, ph('scroll-text'), D.codex.full.join(' · '), '도감 컬렉션 수집 레이드 장비 등록 계정');
+  add('콘텐츠', '침몰의 흔적', '#/growth#sunken-trace', `${fmtLevel(D.sunkenTrace.level)} · 계정 공용 · 유품 ${D.sunkenTrace.relics.length}종`, ph('scroll-text'), `${D.sunkenTrace.board.slotCount}칸에서 추첨 · 기본 ${D.sunkenTrace.board.baseSelectionLimit}칸 선택 · 판마다 ${D.sunkenTrace.identify}번 식별`, '유품 기억의 불씨 추첨 수집 등록 식별');
+  add('콘텐츠', '페이드', '#/growth#fade', `${D.levelBands ? '계정 성장 칸 합' : '계정 레벨 합'} ${D.codex.fade.step}마다 최종 공격력 +${D.codex.fade.stepPct}% · 최대 ${D.codex.fade.max}%`, ph('sparkles'), '가장 높은 캐릭터를 뺀 나머지 레벨 합', '페이드 계정 레벨 합 부캐 최종 공격력');
+  add('콘텐츠', '펫', '#/growth#pets', `${fmtLevel(D.pets.level)} · 계정 공용 · 장착 ${D.pets.slots}칸 · 최종 공격력 곱연산${D.pets.collection ? ` · 도감 최대 +${D.pets.collection[D.pets.collection.length - 1].atkPct}%` : ''}`, ph('sparkles'), D.pets.list.map((p) => p.name).join(' · '), '펫 소환 소라고둥 펫 간식 선택권 유니크 펫 도감 도감 보너스 pet');
+  add('콘텐츠', '레벨 해금', '#/growth#unlocks', `레벨마다 열리는 시스템 ${D.unlocks.length}개 · 잠금 ${D.unlocks.filter((u) => u.gated).map((u) => `${u.name} ${fmtLevel(u.level)}`).join(' · ')}`, ph('trending-up'), D.unlocks.map((u) => `${fmtLevel(u.level)} ${u.name}`).join(' · '), '레벨 해금 잠금 새 시스템 튜토리얼 안내 unlock');
+  if (D.levelBands) add('문서', '레벨 대응표', '#/growth#level-bands', `화면 Lv 1~${D.levelBands.starts.length} · 안쪽 시작 레벨`, ph('trending-up'), D.levelBands.starts.map((start) => `${fmtLevel(start)} ↔ ${start}`).join(' · '), '레벨 띠 대응표 경험치');
+  add('콘텐츠', '시즌 보물', '#/growth#season', `주간 시즌 · 1~7일차 임무 · ${D.season.token} · 보물 2개 × ${D.season.levels}단계 · 교환소`, ph('gem'), D.season.schedule.flatMap((w) => w.treasures.map((t) => t.name)).join(' · '), '보물 사냥 시즌 주간 보물 지도 조각 교환소 길잡이 초행 지난 보물 구매권 season');
   for (const w of D.season.schedule) for (const t of w.treasures) add('콘텐츠', t.name, '#/growth#season', `보물 · 시즌 ${w.season} · ${t.max}`, ph('gem'), t.desc, '보물 시즌');
   add('콘텐츠', '길잡이', '#/growth#season', `초행과 함께 레이드 클리어 · 1명당 조각 ${D.season.guide.perNewbieTokens}개 · 베리 +${D.season.guide.perNewbieGoldPct}%`, ph('map'), `시즌마다 ${D.season.guide.weeklyRuns}판`, '길잡이 초행 레이드 처음 새싹 동행');
-  add('콘텐츠', '항해 등급', '#/growth#voyage', `Lv${D.meta.maxLevel} 뒤 경험치 → 등급 · ${D.voyage.branches.map((b) => b.name).join('·')}`, ph('trending-up'), D.voyage.branches.map((b) => `${b.name} ${b.stat} +${b.max}${b.unit}`).join(' · '), '항해 등급 만렙 경험치 파라곤 돌격 버팀 급소 풍어 voyage');
+  add('콘텐츠', '항해 등급', '#/growth#voyage', `${fmtLevel(300)} · 항해 등급 · ${D.voyage.branches.map((b) => b.name).join('·')}`, ph('trending-up'), D.voyage.branches.map((b) => `${b.name} ${b.stat} +${b.max}${b.unit}`).join(' · '), '항해 등급 만렙 파라곤 돌격 버팀 급소 풍어 voyage');
   add('콘텐츠', '명예의 전당', '#/world#hall-of-fame', `${D.hallOfFame.season} 레벨 랭킹 상위 ${D.hallOfFame.legends.length}명 동상`, ph('crown'), D.hallOfFame.legends.map((l) => l.name).join(' · '), '명예의전당 동상 랭커 시즌');
   add('콘텐츠', `${D.hallOfFame.lv300.title} 명예의 전당`, '#/world#hall-lv300', `직업별 레벨 랭킹 1~10위 · ~${D.hallOfFame.lv300.until}`, ph('crown'), Object.values(D.hallOfFame.lv300.ranks).flat().map((r) => r.name).join(' · '), '명예의전당 만렙 300 랭킹 직업별');
   for (const t of D.titles) add('콘텐츠', t.name, '#/growth#titles', `칭호 · ${t.how}`, ph('crown'), t.desc, '칭호');
@@ -2515,12 +2927,11 @@ function bindSearch() {
 }
 
 // ── 피드백 게시판(서버 server/wiki/feedback.ts · 계약 shared/protocol/feedback.ts) ──
-// 로그인 없이 익명으로 쓴다. 글을 올리면 서버가 준 열쇠를 이 브라우저(localStorage)에 두고, 그 열쇠가 있는 글만 지울 수 있다.
+// 로그인 없이 익명으로 보낸다. 글은 운영자만 보고, 위키에는 목록이 없다.
 const FB_CATS = ['건의', '버그', '밸런스', '위키', '기타'];
 const FB_BODY_MIN = 5;
 const FB_BODY_MAX = 1000;
 const FB_NICK_MAX = 12;
-const FB_KEYS = 'wikiFeedbackKeys';
 const FB_NICK = 'wikiFeedbackNick';
 const FB_ERR = {
   bad_cat: '분류를 골라 주세요.',
@@ -2529,35 +2940,19 @@ const FB_ERR = {
   too_many_links: '링크는 2개까지만 넣을 수 있어요.',
   too_many: '한 시간에 쓸 수 있는 글을 모두 썼어요. 조금 뒤에 다시 써 주세요.',
   board_full: '오늘 올라온 글이 너무 많아 잠시 닫았어요. 나중에 다시 써 주세요.',
-  not_found: '이미 지워진 글이에요.',
-  bad_key: '이 브라우저에서 쓴 글만 지울 수 있어요.',
 };
-const fb = { draft: '건의', cat: 'all', posts: [], more: false, status: 'loading', from: '', seq: 0 };
+const fb = { draft: '건의', from: '' };
 
 /** 게시판 서버 = 게임 서버. 로컬 미리보기만 ?api=http://127.0.0.1:포트 로 바꿀 수 있다 */
 function fbBase() {
   const o = new URLSearchParams(location.search).get('api');
   return (o && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(o) ? o : D.meta.gameUrl).replace(/\/$/, '');
 }
-function fbKeys() {
-  try {
-    const v = JSON.parse(localStorage.getItem(FB_KEYS) ?? '{}');
-    return v && typeof v === 'object' ? v : {};
-  } catch {
-    return {};
-  }
-}
-function fbSetKey(id, key) {
-  const keys = fbKeys();
-  if (key) keys[id] = key;
-  else delete keys[id];
-  try { localStorage.setItem(FB_KEYS, JSON.stringify(keys)); } catch { /* 저장 공간이 없으면 지우기만 못 한다 */ }
-}
-/** 게시판 API 호출. 실패하면 Error{status(0 = 서버에 닿지 않음), code, retryAfter} */
-async function fbFetch(path, body) {
+/** 게시판 글 보내기. 실패하면 Error{status(0 = 서버에 닿지 않음), code, retryAfter} */
+async function fbSend(body) {
   let res;
   try {
-    res = await fetch(`${fbBase()}/wiki/feedback${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    res = await fetch(`${fbBase()}/wiki/feedback`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   } catch {
     throw Object.assign(new Error('network'), { status: 0 });
   }
@@ -2582,62 +2977,12 @@ function pageLabel(hash) {
   const name = id && (page === 'search' ? `‘${id}’` : M[page]?.get(id)?.name ?? id);
   return `${TITLES[page] ?? page}${name ? ` · ${name}` : ''}`;
 }
-function fbTime(at) {
-  const s = Math.max(0, (Date.now() - at) / 1000);
-  if (s < 60) return '방금';
-  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
-  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
-  const d = new Date(at);
-  return d.getFullYear() === new Date().getFullYear() ? `${d.getMonth() + 1}월 ${d.getDate()}일` : d.toLocaleDateString('ko-KR');
-}
-function fbPost(p, mine) {
-  const at = new Date(p.at);
-  return `<li class="fb-post" id="fb-${p.id}">
-    <div class="fb-meta"><span class="chip${p.cat === '버그' ? ' bad' : ''}">${esc(p.cat)}</span><b>${esc(p.nick)}</b><time class="muted" datetime="${at.toISOString()}" title="${esc(at.toLocaleString('ko-KR'))}">${fbTime(p.at)}</time>${mine ? `<button type="button" class="icon-btn fb-del" data-del="${p.id}" aria-label="내 글 지우기">${icon('trash-2')}</button>` : ''}</div>
-    <p class="fb-body">${esc(p.body)}</p>
-    ${p.page?.startsWith('#/') ? `<a class="fb-page" href="${esc(p.page)}">${icon('scroll-text')}${esc(pageLabel(p.page))}</a>` : ''}
-  </li>`;
-}
-function renderFbList() {
-  const box = document.getElementById('fb-list');
-  if (!box) return;
-  if (fb.status === 'loading') box.innerHTML = '<p class="loading">불러오는 중…</p>';
-  else if (fb.status === 'error') box.innerHTML = `<div class="empty-state">${fbErrText(fb.err)}<div class="fb-more"><button type="button" class="pill-btn" data-act="retry">${icon('rotate-cw')}다시 불러오기</button></div></div>`;
-  else if (!fb.posts.length) box.innerHTML = `<div class="empty-state">${fb.cat === 'all' ? '아직 글이 없어요. 첫 의견을 남겨 주세요.' : `‘${esc(fb.cat)}’ 글이 아직 없어요.`}</div>`;
-  else {
-    const keys = fbKeys();
-    box.innerHTML = `<ol class="fb-list">${fb.posts.map((p) => fbPost(p, Boolean(keys[p.id]))).join('')}</ol>${fb.more ? `<div class="fb-more"><button type="button" class="pill-btn" data-act="more">${icon('chevron-down')}더 보기</button></div>` : ''}`;
-  }
-}
-/** 목록을 처음부터(append면 마지막 글 다음부터) 불러온다. 늦게 온 옛 응답은 버린다 */
-async function fbLoad(append = false) {
-  const seq = ++fb.seq;
-  const q = new URLSearchParams();
-  if (fb.cat !== 'all') q.set('cat', fb.cat);
-  if (append && fb.posts.length) q.set('before', fb.posts.at(-1).id);
-  if (!append) {
-    fb.status = 'loading';
-    renderFbList();
-  }
-  try {
-    const r = await fbFetch(q.size ? `?${q}` : '');
-    if (seq !== fb.seq) return;
-    fb.posts = append ? fb.posts.concat(r.posts) : r.posts;
-    fb.more = r.more;
-    fb.status = 'ready';
-  } catch (err) {
-    if (seq !== fb.seq) return;
-    fb.err = err;
-    fb.status = 'error';
-  }
-  renderFbList();
-}
 function pageFeedback() {
   const seg = (id, label, list, cur) => `<div class="seg" role="group" aria-label="${label}" id="${id}">${list.map(([v, n]) => `<button type="button" data-v="${esc(v)}" aria-pressed="${v === cur}">${esc(n)}</button>`).join('')}</div>`;
   let nick = '';
   try { nick = localStorage.getItem(FB_NICK) ?? ''; } catch { /* 저장소를 못 쓰면 비운다 */ }
   return `
-    ${head('피드백 게시판', '로그인 없이 익명으로 의견을 남기는 곳이에요. 버그 제보, 건의, 밸런스 의견, 위키 오류 모두 좋아요.')}
+    ${head('피드백 게시판', '로그인 없이 익명으로 의견을 보내는 곳이에요. 보낸 글은 운영자만 볼 수 있어요.')}
     <form class="card fb-form" id="fb-form" novalidate>
       ${seg('fb-cat', '글 분류', FB_CATS.map((c) => [c, c]), fb.draft)}
       <textarea id="fb-body" class="field" rows="5" maxlength="${FB_BODY_MAX}" aria-label="내용" placeholder="어떤 점이 불편했나요? 버그라면 언제·어디서·무엇을 했는지 적어 주면 고치기 쉬워요."></textarea>
@@ -2645,17 +2990,12 @@ function pageFeedback() {
         <input id="fb-nick" class="field" type="text" maxlength="${FB_NICK_MAX}" placeholder="닉네임 (비우면 익명)" aria-label="닉네임" autocomplete="off" value="${esc(nick)}">
         ${fb.from ? `<span class="chip" id="fb-from" title="글에 붙는 보던 페이지">${icon('scroll-text')}${esc(pageLabel(fb.from))}<button type="button" aria-label="보던 페이지 연결 빼기">${icon('x')}</button></span>` : ''}
         <span class="count" id="fb-count">0 / ${FB_BODY_MAX}</span>
-        <button class="btn-primary" type="submit" id="fb-send">${icon('send')}<span>올리기</span></button>
+        <button class="btn-primary" type="submit" id="fb-send">${icon('send')}<span>보내기</span></button>
       </div>
       <div class="fb-hp" aria-hidden="true"><label>웹사이트 <input id="fb-hp" type="text" tabindex="-1" autocomplete="off"></label></div>
       <p class="fb-msg" id="fb-msg" role="status" aria-live="polite"></p>
     </form>
-    <p class="muted small fb-rules">연락처·계정 비밀번호 같은 개인정보는 쓰지 마세요. 욕설·광고·도배 글은 운영자가 숨겨요. 이 브라우저에서 쓴 글은 직접 지울 수 있어요.</p>
-    <div class="filters">
-      ${seg('fb-filter', '분류로 거르기', [['all', '전체'], ...FB_CATS.map((c) => [c, c])], fb.cat)}
-      <button type="button" class="icon-btn" id="fb-reload" aria-label="목록 새로고침">${icon('rotate-cw')}</button>
-    </div>
-    <div id="fb-list"></div>`;
+    <p class="muted small fb-rules">연락처·계정 비밀번호 같은 개인정보는 쓰지 마세요.</p>`;
 }
 function bindFeedback() {
   const form = document.getElementById('fb-form');
@@ -2695,61 +3035,19 @@ function bindFeedback() {
       return;
     }
     send.disabled = true;
-    say('올리는 중…');
+    say('보내는 중…');
     try {
-      const r = await fbFetch('', { cat: fb.draft, body: text, nick: nick.value.trim(), page: fb.from, hp: document.getElementById('fb-hp').value });
-      fbSetKey(r.post.id, r.key);
+      await fbSend({ cat: fb.draft, body: text, nick: nick.value.trim(), page: fb.from, hp: document.getElementById('fb-hp').value });
       try { localStorage.setItem(FB_NICK, nick.value.trim()); } catch { /* 닉네임 기억은 선택 */ }
       body.value = '';
       count.textContent = `0 / ${FB_BODY_MAX}`;
-      say('올렸어요. 의견 고마워요!');
-      if (fb.cat === 'all' || fb.cat === r.post.cat) {
-        fb.posts.unshift(r.post);
-        fb.status = 'ready';
-        renderFbList();
-      }
+      say('보냈어요. 의견 고마워요!');
     } catch (err) {
       say(fbErrText(err), true);
     } finally {
       send.disabled = false;
     }
   });
-  document.getElementById('fb-filter').addEventListener('click', (e) => {
-    const b = e.target.closest('button');
-    if (!b || b.dataset.v === fb.cat) return;
-    fb.cat = b.dataset.v;
-    pick(e.currentTarget, fb.cat);
-    fbLoad();
-  });
-  document.getElementById('fb-reload').addEventListener('click', () => fbLoad());
-  document.getElementById('fb-list').addEventListener('click', async (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    if (b.dataset.act === 'retry') return fbLoad();
-    if (b.dataset.act === 'more') {
-      b.disabled = true;
-      return fbLoad(true);
-    }
-    const id = Number(b.dataset.del);
-    const key = fbKeys()[id];
-    if (!id || !key || !confirm('이 글을 지울까요? 되돌릴 수 없어요.')) return;
-    b.disabled = true;
-    try {
-      await fbFetch('/delete', { id, key });
-      fbSetKey(id, null);
-      fb.posts = fb.posts.filter((p) => p.id !== id);
-      renderFbList();
-      say('글을 지웠어요.');
-    } catch (err) {
-      if (err.code === 'not_found') {
-        fbSetKey(id, null);
-        fb.posts = fb.posts.filter((p) => p.id !== id);
-        renderFbList();
-      } else b.disabled = false;
-      say(fbErrText(err), true);
-    }
-  });
-  fbLoad();
 }
 
 // ── 메뉴(모바일) ──
@@ -2777,7 +3075,7 @@ function parseHash() {
   const [page = '', id] = path.split('/').map(decodeURIComponent);
   return { page, id, anchor: anchor && decodeURIComponent(anchor) };
 }
-const TITLES = { '': '홈', guide: '모험 길잡이', news: '업데이트 소식', damage: '데미지 공식', drops: '드랍률·상점', classes: '직업·전직', skills: '스킬 도감', items: '아이템 도감', mobs: '몬스터 도감', world: '지역·레이드', growth: '성장·강화', search: '검색', feedback: '피드백 게시판' };
+const TITLES = { '': '홈', guide: '모험 길잡이', news: '업데이트 소식', damage: '데미지 공식', drops: '드랍률·상점', classes: '직업·전직', skills: '스킬 도감', items: '아이템 도감', mobs: '몬스터 도감', world: '지역·레이드', explore: '탐험 던전', lanes: '뱃길', hills: '노을 언덕', homes: '집 짓기', growth: '성장·강화', search: '검색', feedback: '피드백 게시판' };
 let lastPath = null;
 /** 바로 전에 보던 해시(피드백 글에 '보던 페이지'로 붙인다) */
 let lastHash = '';
@@ -2820,6 +3118,17 @@ function render() {
     case 'skills': html = pageSkills(id); after = () => bindSkills(id); if (id) title = M.skills.get(id)?.name; break;
     case 'items': html = id ? pageItem(id) : pageItems(); if (!id) after = bindItems; else title = M.items.get(id)?.name; break;
     case 'mobs': html = id ? pageMob(id) : pageMobs(); if (!id) after = bindMobs; else title = M.mobs.get(id)?.name; break;
+    case 'explore':
+      // 성 스위치가 꺼진 데이터면 없는 주소와 똑같이 그린다
+      if (!xdList().length) { html = notFound(); title = '찾을 수 없음'; break; }
+      html = id ? pageExplore(id) : pageExploreList();
+      if (id) title = M.explore.get(id)?.name;
+      break;
+    case 'lanes': case 'hills': case 'homes':
+      // 데이터가 없거나 id가 붙은 주소면 없는 문서와 똑같이 그린다
+      if (!D[page] || id) { html = notFound(); title = '찾을 수 없음'; break; }
+      html = { lanes: pageLanes, hills: pageHills, homes: pageHomes }[page]();
+      break;
     case 'world': html = pageWorld(); break;
     case 'growth': html = pageGrowth(); after = bindGrowth; break;
     case 'feedback':
@@ -2878,6 +3187,12 @@ async function start() {
   for (const k of ['items', 'skills', 'mobs', 'classes', 'branches', 'islands', 'raids', 'worldBosses', 'quests']) M[k] = new Map(D[k].map((x) => [x.id, x]));
   M.wbIsland = new Map(D.worldBosses.map((w) => [w.islandId, w]));
   M.dungeons = new Map(D.dungeons.list.map((d) => [d.id, d]));
+  M.explore = new Map(xdList().map((d) => [d.id, d]));
+  // 탐험 던전은 데이터가 있을 때만 왼쪽 목차에 단다(성 스위치가 꺼진 빌드는 빈 배열)
+  if (M.explore.size) document.querySelector('.nav a[data-route="world"]')?.insertAdjacentHTML('afterend', '<a href="#/explore" data-route="explore"><img class="ni" src="img/menu/guild.png" alt="" />탐험 던전</a>');
+  const navLink = (route, src, label) => `<a href="#/${route}" data-route="${route}"><img class="ni" src="${esc(src ?? 'img/menu/quest.png')}" alt="" />${esc(label)}</a>`;
+  (document.querySelector('.nav a[data-route="explore"]') ?? document.querySelector('.nav a[data-route="world"]'))?.insertAdjacentHTML('afterend',
+    [D.lanes && navLink('lanes', D.lanes.icon, '뱃길'), D.hills && navLink('hills', D.hills.icon, D.hills.name), D.homes && navLink('homes', D.homes.icon, '집 짓기')].filter(Boolean).join(''));
   document.getElementById('play').href = D.meta.gameUrl;
   const built = new Date(D.meta.builtAt);
   document.getElementById('build-info').textContent = `실서버 게임 데이터(${D.meta.commit}) 기준 · ${built.toLocaleDateString('ko-KR')} 갱신`;
@@ -2903,7 +3218,8 @@ async function start() {
     // 절 링크 복사
     const b = e.target.closest('button.anchor');
     if (b) {
-      const hash = `#/${parseHash().page}#${b.dataset.anchor}`;
+      const { page, id } = parseHash();
+      const hash = `#/${page}${id ? `/${encodeURIComponent(id)}` : ''}#${b.dataset.anchor}`;
       history.replaceState(null, '', hash);
       const url = `${location.origin}${location.pathname}${hash}`;
       (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => toast('이 절 링크를 복사했습니다'), () => toast('주소창의 링크를 복사해 쓰세요'));
