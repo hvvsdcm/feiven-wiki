@@ -185,7 +185,7 @@ function homeTiles() {
     ['mobs', 'duel', '몬스터 도감', `몬스터 ${D.mobs.length}종 · 드랍표`],
     ['drops', 'cashshop', '드랍률·상점', '등급 · 장비 · 루비 상점 · 치장 뽑기 · 젬 · 출석'],
     ['world', 'attendance', '지역·레이드', `지역 ${D.islands.length}곳 · 레이드 ${D.raids.filter((r) => !r.closed).length}개 · 던전 · 생활 · 결투장 · 길드전`],
-    ['growth', 'stats', '성장·강화', '레벨 해금 · 강화 · 초월 · 유물 · 펫 · 항해 등급'],
+    ['growth', 'stats', '성장·강화', '레벨 해금 · 강화 · 초월 · 유물 · 펫'],
     ['world#village', 'friends', `${D.village.name} 놀거리`, '밤 폭죽놀이 · 체스 · 오목 · 날씨'],
     ['news', 'patch', '업데이트 소식', `최근 패치노트 ${D.news.length}개`],
     ['feedback', 'feedback', '피드백 게시판', '버그 제보 · 건의 · 위키 오류를 익명으로'],
@@ -1751,7 +1751,7 @@ function pageWorld() {
       ${D.homes ? `<h3>농사 <span class="chip">내 집 마당 · 집 ${fmt(yardStage)}단계부터</span> <span class="chip">한 칸 씨앗 ${fmt(D.homes.farmBundle)}개</span> <span class="chip">풍작 ${lf.farm.bumperBase}% = 2배</span></h3>
       <p class="small">${lfFarm} 광장의 농장 관리인에게 씨앗을 삽니다. 집을 ${fmt(yardStage)}단계까지 올리면 마당에 밭을 놓고, 빈 밭 칸에 F로 심고 다 자라면(칸이 황금빛) F로 거둡니다. 한 칸에 씨앗 ${fmt(D.homes.farmBundle)}개를 함께 심고 그만큼 거둡니다. 밭 칸 수는 <a href="#/homes#yard">집 단계</a>를 따릅니다. 자라는 동안은 다른 일을 보셔도 됩니다(심은 시각 기준).</p>` : `<h3>농사 <span class="chip">내 농장 · 부지 ${won(lf.farm.lotPrice)}</span> <span class="chip">풍작 ${lf.farm.bumperBase}% = 2배</span></h3>
       <p class="small">${esc(lf.islands.farm)} 관리인에게 <b>부지</b>를 사면 동쪽 울타리 문 너머 <b>${esc(lf.islands.lot)}</b>(캐릭터마다 하나)이 생깁니다. 관리인에게 산 씨앗을 생활 창에서 손에 들고 빈 밭 칸에 F로 심고, 다 자라면(칸이 황금빛) F로 거둡니다. 자라는 동안은 다른 일을 보셔도 됩니다(심은 시각 기준).</p>`}
-      ${table(['작물', '씨앗', { t: '농사 Lv', c: 'r' }, { t: '씨앗 값', c: 'r' }, { t: '자라는 시간', c: 'r' }, '수확물', { t: 'EXP', c: 'r' }], lf.crops.map((c) => tr([`<b>${esc(c.name)}</b>`, itemLink(c.seed), R(c.lv), R(won(c.seedPrice)), R(`${c.growMin}분`), itemLink(c.item), R(c.exp)])))}
+      ${table(['작물', '씨앗', { t: D.homes ? '필요 집 단계' : '농사 Lv', c: 'r' }, { t: '씨앗 값', c: 'r' }, { t: '자라는 시간', c: 'r' }, '수확물', { t: D.homes ? '한 칸 기본 EXP' : 'EXP', c: 'r' }], lf.crops.map((c) => tr([`<b>${esc(c.name)}</b>`, itemLink(c.seed), R(D.homes ? `${c.homeStage}단계` : c.lv), R(won(c.seedPrice)), R(`${c.growMin}분`), itemLink(c.item), R(c.exp)])))}
       <ul class="plain small">
         ${D.homes ? `<li><b>${itemLink(D.tractor.id)}</b>(농장 관리인 ${won(D.tractor.price)}, 집 ${fmt(yardStage)}단계부터): 가방에 있으면 내 땅에 세워 두고 F로 탑니다. 타면 이동 속도 ×${D.tractor.speedMul}, 지나가는 길의 내 마당 다 자란 작물을 바로 거둡니다(거두기 한 번과 보상이 같음). ${tractorVillages().map(esc).join('·')}에서 몰 수 있고, 다른 한 사람이 뒷자리에 함께 탑니다. 운전석에서 경적을 울릴 수 있습니다.</li>` : `<li><b>밭 넓히기</b>: ${lf.farm.sizes.map((s, i) => `${s}×${s}${i < lf.farm.sizePrices.length ? ` → ${won(lf.farm.sizePrices[i])}` : ''}`).join(' · ')}</li>
         <li><b>토양 개량</b>(단계당 성장 +${lf.farm.soilPct}%): ${lf.farm.soilPrices.map(won).join(' · ')}</li>
@@ -2169,7 +2169,6 @@ function seasonSection() {
     <ul class="plain">
       <li><b>레이드 초행</b>: 그 계정의 어느 캐릭터도 깬 적 없는 레이드(사다리 레이드는 단계마다)가 초행입니다. 초행과 함께 깨면 아래 길잡이 보상을 받습니다.</li>
       <li><b>길잡이</b>: 초행인 사람과 함께 레이드를 깨면, 함께 깬 초행 1명당 조각 <b>${G.perNewbieTokens}개</b>와 그 판 클리어 베리 <b>+${G.perNewbieGoldPct}%</b>(한 판에 초행 ${G.maxNewbies}명까지). 계정마다 시즌에 <b>${G.weeklyRuns}판</b>, 같은 초행 계정과는 시즌에 ${G.perAccountWeekly}판까지 셉니다. 일반·사다리 레이드만 해당하고 길드 레이드는 빠집니다.</li>
-      <li><b>항해 등급</b>: 아래 항해 등급 절을 보세요.</li>
     </ul>
     <h3>보물</h3>
     <p>보물은 한 단계씩 <b>${S.levels}단계</b>까지 삽니다. 단계 값은 ${S.costs.map((c) => `${c}`).join(' · ')}개(합 <b>${S.costTotal}개</b>)입니다. 산 보물은 <b>계정 공용 · 영구</b>라 같은 계정의 모든 캐릭터가 효과를 받고, 시즌이 지나도 남습니다. 남은 조각도 다음 시즌으로 그대로 넘어갑니다.</p>
@@ -2184,16 +2183,6 @@ function seasonSection() {
 function huntBonusNames() {
   const h = D.constants.hunt;
   return [h.comboOn !== false && '연속 처치', h.frenzyOn !== false && '사냥터 폭주'].filter(Boolean);
-}
-/** 항해 등급(2026-11-08 성장 종료): 이미 받은 등급·찍은 점수 · 네 갈래 · 다시 찍기 */
-function voyageSection() {
-  const V = D.voyage;
-  const branchRows = V.branches.map((b) => tr([`<b>${esc(b.name)}</b>`, esc(b.stat), R(`+${b.per}${b.unit}`), R(`<b>+${b.max}${b.unit}</b>`)]));
-  return `
-    <h2 id="voyage">항해 등급</h2>
-    <p><b>${fmtLevel(300, "Lv ")}</b>부터 항해 등급과 찍은 점수가 그대로 유지됩니다(2026-11-08부터 등급은 더 오르지 않습니다). 능력치 창(C)의 <b>항해 등급</b> 탭에서 봅니다. 항해 등급은 캐릭터마다 따로입니다.</p>
-    <p>등급마다 1점을 받아 네 갈래 중 하나에 찍습니다(갈래마다 ${V.branchMax}점, 합 ${V.pointCap}점). 다시 찍기는 하루(한국 시간) 1번 무료, 그 뒤로는 ${fmt(V.respecCost)}베리입니다.</p>
-    ${table(['갈래', '오르는 것', { t: '1점', c: 'r' }, { t: `${V.branchMax}점`, c: 'r' }], branchRows)}`;
 }
 /** 등급별 같은 문장들 → 숫자 자리만 "희귀/서사/영웅/전설"로 합친 한 문장(모든 등급이 같은 숫자면 하나만, 문장 모양이 다르면 첫 문장) */
 function gradeNums(texts) {
@@ -2419,8 +2408,6 @@ function pageGrowth() {
     ${table(['펫', '등급', '특수 능력'], D.pets.list.map((p) => tr([`<b>${esc(p.name)}</b><div class="muted small">${esc(p.desc)}</div>`, `<span class="rar-${p.grade}">${esc(D.pets.grades.find((g) => g.id === p.grade).name)}</span>`, p.specials.map(esc).join('<br>') || '<span class="muted">-</span>'])))}
 
     ${seasonSection()}
-
-    ${voyageSection()}
 
     <h2 id="scroll">${itemLink(D.scrolls.id)} 얻는 곳</h2>
     <ul class="plain">
@@ -2701,7 +2688,6 @@ function buildSearch() {
   add('콘텐츠', '시즌 보물', '#/growth#season', `주간 시즌 · 1~7일차 임무 · ${D.season.token} · 보물 2개 × ${D.season.levels}단계 · 교환소`, ph('gem'), D.season.schedule.flatMap((w) => w.treasures.map((t) => t.name)).join(' · '), '보물 사냥 시즌 주간 보물 지도 조각 교환소 길잡이 초행 지난 보물 구매권 season');
   for (const w of D.season.schedule) for (const t of w.treasures) add('콘텐츠', t.name, '#/growth#season', `보물 · 시즌 ${w.season} · ${t.max}`, ph('gem'), t.desc, '보물 시즌');
   add('콘텐츠', '길잡이', '#/growth#season', `초행과 함께 레이드 클리어 · 1명당 조각 ${D.season.guide.perNewbieTokens}개 · 베리 +${D.season.guide.perNewbieGoldPct}%`, ph('map'), `시즌마다 ${D.season.guide.weeklyRuns}판`, '길잡이 초행 레이드 처음 새싹 동행');
-  add('콘텐츠', '항해 등급', '#/growth#voyage', `${fmtLevel(300)} · 항해 등급 · ${D.voyage.branches.map((b) => b.name).join('·')}`, ph('trending-up'), D.voyage.branches.map((b) => `${b.name} ${b.stat} +${b.max}${b.unit}`).join(' · '), '항해 등급 만렙 파라곤 돌격 버팀 급소 풍어 voyage');
   add('콘텐츠', '명예의 전당', '#/world#hall-of-fame', `${D.hallOfFame.season} 레벨 랭킹 상위 ${D.hallOfFame.legends.length}명 동상`, ph('crown'), D.hallOfFame.legends.map((l) => l.name).join(' · '), '명예의전당 동상 랭커 시즌');
   add('콘텐츠', `${D.hallOfFame.lv300.title} 명예의 전당`, '#/world#hall-lv300', `직업별 레벨 랭킹 1~10위 · ~${D.hallOfFame.lv300.until}`, ph('crown'), Object.values(D.hallOfFame.lv300.ranks).flat().map((r) => r.name).join(' · '), '명예의전당 만렙 300 랭킹 직업별');
   for (const t of D.titles) add('콘텐츠', t.name, '#/growth#titles', `칭호 · ${t.how}`, ph('crown'), t.desc, '칭호');
