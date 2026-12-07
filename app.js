@@ -972,7 +972,7 @@ function bindSkills(focusId) {
 const ITEM_GROUPS = { all: ['전체', null], weapon: ['무기', ['weapon']], armor: ['방어구', ['armor', 'helmet', 'gloves', 'boots']], acc: ['장신구', ['accessory', 'ring']], use: ['소모품', ['potion', 'mp_potion', 'scroll', 'boost', 'box', 'ticket', 'food']], mat: ['재료', ['material']], rune: ['룬', ['rune']] };
 const itemState = { group: 'all', rarity: 'all', cls: 'all', q: '', sort: 'default', src: 'all' };
 /** 얻는 곳 한 줄 요약(도감 목록 칸). 레이드와 일일·히든 던전을 가른다 */
-const SRC_LABEL = { shop: '상점', mob: '몬스터', rare: '등급 드랍', chest: '보물상자', worldBoss: '필드 보스', quest: '퀘스트', questDrop: '퀘스트 수집', premium: '고급 상자', gemShop: '젬 상점', legacy: '옛 장비', grant: '운영자 지급', cash: '현금 상점', guildRank: '길드 랭킹', craft: '대장장이 제작', alchemy: '연금술사 제조', life: '생활', levelMail: '레벨 달성' };
+const SRC_LABEL = { shop: '상점', mob: '몬스터', rare: '등급 드랍', chest: '보물상자', basement: '지하실 — ???', worldBoss: '필드 보스', quest: '퀘스트', questDrop: '퀘스트 수집', premium: '고급 상자', gemShop: '젬 상점', legacy: '옛 장비', grant: '운영자 지급', cash: '현금 상점', guildRank: '길드 랭킹', craft: '대장장이 제작', alchemy: '연금술사 제조', life: '생활', levelMail: '레벨 달성' };
 function srcLabel(s) {
   if (s.type === 'raid') return M.dungeons.has(s.raid) ? '일일 던전' : s.raid === D.dungeons.hidden.id ? '히든 던전' : '레이드';
   return SRC_LABEL[s.type] ?? s.type;
@@ -1003,7 +1003,7 @@ function renderItemList() {
   else if (key !== 'default') list = [...list].sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0));
   document.getElementById('item-count').textContent = `${list.length}개`;
   const rows = list.map((it) => {
-    const st = [it.atk && `공격 ${it.atk}`, it.hp && `HP ${it.hp}`, it.allStat && `올스탯 ${it.allStat}`, it.heal && `HP 회복 ${it.heal}`, it.mp && `MP 회복 ${it.mp}`, it.healPct && `HP 회복 ${it.healPct}%`, it.mpPct && `MP 회복 ${it.mpPct}%`].filter(Boolean).join(' · ');
+    const st = it.secret ? '???' : [it.atk && `공격 ${it.atk}`, it.hp && `HP ${it.hp}`, it.allStat && `올스탯 ${it.allStat}`, it.heal && `HP 회복 ${it.heal}`, it.mp && `MP 회복 ${it.mp}`, it.healPct && `HP 회복 ${it.healPct}%`, it.mpPct && `MP 회복 ${it.mpPct}%`].filter(Boolean).join(' · ');
     const where = [...new Set(it.sources.map(srcLabel))];
     return tr([itemLink(it.id), KIND[it.kind], `<span class="rar-${it.rarity}">${rarName(it.rarity)}</span>`, R(it.reqLevel ? `Lv${it.reqLevel}` : '—'), it.classId ? esc(classOf(it.classId).name) : '<span class="muted">공용</span>', `<span class="small">${st || '—'}</span>`, `<span class="small${obtainable(it) ? '' : ' muted'}">${where.length ? where.slice(0, 3).map(esc).join(' · ') + (where.length > 3 ? ` <span class="muted">외 ${where.length - 3}곳</span>` : '') : '—'}</span>`, R(it.price ? fmt(it.price) : '—')]);
   });
@@ -1033,6 +1033,7 @@ function sourceBlock(it) {
   }
   const chest = by('chest');
   if (chest.length) out.push(`<div class="card"><h3>보물상자</h3>${table(['섬', { t: '확률', c: 'r' }], chest.map((s) => tr([islandLink(s.island), R(`${pct(s.chance)}${s.qty ? ` · ${s.qty[0]}~${s.qty[1]}개` : ''}`)])))}</div>`);
+  if (by('basement').length) out.push('<div class="card"><h3>지하실 — ???</h3></div>');
   const raid = by('raid');
   if (raid.length) out.push(`<div class="card"><h3>레이드</h3><ul class="plain">${raid.map((s) => `<li>${islandLink(s.raid)} — ${esc(s.note)}</li>`).join('')}</ul></div>`);
   const wb = by('worldBoss');
@@ -1079,9 +1080,9 @@ function pageItem(id) {
   if (it.reqLevel) chips.push(`<span class="chip">착용 Lv${it.reqLevel}</span>`);
   chips.push(`<span class="chip">${it.classId ? `${esc(classOf(it.classId).name)} 전용` : '공용'}</span>`);
   if (it.bound) chips.push(it.noSell ? '<span class="chip accent">귀속 · 거래·판매 불가(버리기·계정 창고 가능)</span>' : it.disposable ? '<span class="chip accent">귀속 · 거래 불가(판매·버리기 가능)</span>' : '<span class="chip accent">귀속</span>');
-  const stats = [['공격력', it.atk], ['HP', it.hp], ['올스탯', it.allStat], ['HP 회복', it.heal || (it.healPct && `최대의 ${it.healPct}%`)], ['MP 회복', it.mp || (it.mpPct && `최대의 ${it.mpPct}%`)], ['구매가', it.price && fmt(it.price)], ['판매가', it.sell && fmt(it.sell)]].filter(([, v]) => v);
+  const stats = it.secret ? [['능력치', '???']] : [['공격력', it.atk], ['HP', it.hp], ['올스탯', it.allStat], ['HP 회복', it.heal || (it.healPct && `최대의 ${it.healPct}%`)], ['MP 회복', it.mp || (it.mpPct && `최대의 ${it.mpPct}%`)], ['구매가', it.price && fmt(it.price)], ['판매가', it.sell && fmt(it.sell)]].filter(([, v]) => v);
   let enh = '';
-  if (equip) {
+  if (equip && !it.secret) {
     const keys = [['atk', '공격력'], ['hp', 'HP']].filter(([k]) => it[k]);
     const rows = Array.from({ length: c.enhanceMax + 2 }, (_, lv) => {
       const g = gearStats(it, lv);
@@ -1308,7 +1309,7 @@ function pageWorld() {
         <h2 style="margin-top:0">${esc(isl.name)} ${isl.hub ? '<span class="chip accent">시작 마을</span> <span class="chip">사냥터 없음</span>' : `<span class="chip">Lv${isl.levelRange[0]}~${isl.levelRange[1]}</span> <span class="chip">입장 Lv${isl.minLevel}</span>`}${isl.partyGoldSplit ? ' <a class="chip" href="#/drops">파티 베리 나눔</a>' : ''} <span class="chip">상점 ${isl.shopTiers.map((t) => `T${t}`).join('·')}</span></h2>
         <div class="grid g2">
           <div>
-            ${isl.hub ? `<p class="small">새 캐릭터가 처음 서는 마을입니다. 대장간·잡화점·창고·젬 상점이 모여 있고, 레이드·일일 던전·필드 보스 원정은 모두 <b>선술집 주인</b>에게서 출발합니다. 귀환 두루마리를 쓰면 이 마을 부두로 돌아옵니다. 광장 모닥불가에 둘러앉을 수 있고, 음유시인은 류트 연주를 할 수 있습니다. 매일 밤 ${D.village.fireworks.hourKst}시 폭죽놀이, 체스·오목, 날씨(눈·꽃비·풍등 밤)는 <a href="#/world#village">${esc(D.village.name)} 놀거리</a>를 보세요.</p>` : `<h3>몬스터</h3>
+            ${isl.hub ? `<p class="small">새 캐릭터가 처음 서는 마을입니다. 대장간·잡화점·창고·젬 상점이 모여 있고, 레이드·일일 던전·필드 보스 원정은 모두 <b>선술집 주인</b>에게서 출발합니다. 귀환 두루마리를 쓰면 숲 동네 모닥불로 돌아갑니다. 숲 동네 입장 레벨이 모자라거나 숲 동네가 가득 차면 이 마을 부두로 돌아옵니다. 광장 모닥불가에 둘러앉을 수 있고, 음유시인은 류트 연주를 할 수 있습니다. 매일 밤 ${D.village.fireworks.hourKst}시 폭죽놀이, 체스·오목, 날씨(눈·꽃비·풍등 밤)는 <a href="#/world#village">${esc(D.village.name)} 놀거리</a>를 보세요.</p>` : `<h3>몬스터</h3>
             <ul class="plain">${normal.map((m) => `<li>${mobLink(m.id)}</li>`).join('')}
               ${elite ? `<li><span class="chip">정예</span> ${mobLink(elite.id)} · ${D.constants.elite.respawnSec / 60}분마다</li>` : ''}
               ${isl.bossId ? `<li><span class="chip accent">필드 보스</span> ${mobLink(isl.bossId)} · ${D.constants.bossRespawnSec}초마다</li>` : ''}</ul>`}
@@ -1952,7 +1953,7 @@ function pageHomes() {
     <ul class="plain">
       <li>${esc(h.from.island)}의 「${esc(h.from.door)}」로 들어가 ${esc(h.from.keeper)}에게 「땅 사기」를 고릅니다. 땅 값은 ${homeBerry(land.berry)}입니다.</li>
       <li>한 동네의 터는 ${fmt(grove.lots)}곳(${fmt(grove.lotW)}×${fmt(grove.lotH)}칸)입니다. 자리는 무작위로 정해지며 옮길 수 없습니다.</li>
-      <li>내 터 위에 빛기둥과 지도 표식이 나타납니다. 숲 동네에서 「내 집으로」를 누르면 바로 갑니다(${fmt(rules.goCdSec)}초에 한 번).</li>
+      <li>땅이 있으면 숲 동네에 들어갈 때 내 터 입구 앞에 도착합니다. 내 터 위에 빛기둥과 지도 표식이 나타납니다. 숲 동네에서 「내 집으로」를 누르면 바로 갑니다(${fmt(rules.goCdSec)}초에 한 번).</li>
       <li>집 이름은 ${fmt(rules.nameMax)}자까지입니다. 방문할 수 있는 사람을 모두·친구·나만 중에서 고릅니다.</li>
     </ul>
     <h2 id="stages">집 단계</h2>
@@ -2202,7 +2203,7 @@ function expBonusSection() {
       <li><b>붙지 않는 보상</b>: 퀘스트 보상 · 레이드·필드 보스 원정 성장 보너스 · ${esc(lvDg?.name ?? '레벨업 던전')} · <a href="#/world#tavern">선술집 의뢰</a>.</li>
       ${x.firstChar?.mul ? `<li><b>첫 캐릭터 ×${fmt(x.firstChar.mul)}</b>: 계정에 Lv${x.firstChar.level} 캐릭터가 없으면 처음 만든 캐릭터(대장장이·연금술사 제외)는 퀘스트·선술집·성장 보너스를 포함한 모든 경험치를 ${fmt(x.firstChar.mul)}배 받습니다. 위 배율과 곱하고, Lv${x.firstChar.level}이 되면 끝납니다. 생활 경험치에는 붙지 않습니다.</li>` : ''}
       ${huntBonusNames().length ? `<li>고레벨 사냥터의 ${huntBonusNames().join('·')} 보너스도 처치 경험치 배율에 더합니다.</li>` : ''}
-      <li>운영자 확률 이벤트에는 경험치 말고도 ${ev.kinds.filter((k) => k.id !== 'exp').map((k) => esc(k.label)).join(' · ')} 배율이 있습니다. 확률은 배율만큼 곱하되 100%를 넘지 않고, 불운 보정(천장)은 곱하지 않습니다. 핫타임 드랍 배율은 운영자 드랍 이벤트와 곱하고, 전리품·장비 등급 말고도 젬·유물·태초의 검 같은 드랍 확률에 모두 붙습니다(앱솔루트 장비·레이드 보스 재료 제외 · 무료 루비는 배율 없음). 운영자 이벤트는 서버가 다시 켜지면 끝나고, 정각 이벤트·핫타임은 다시 켜진 서버가 그 시간대 안이면 남은 시간만큼 다시 켭니다.</li>
+      <li>운영자 확률 이벤트에는 경험치 말고도 ${ev.kinds.filter((k) => k.id !== 'exp' && k.id !== 'harvest').map((k) => esc(k.label)).join(' · ')} 배율이 있습니다. 확률은 배율만큼 곱하되 100%를 넘지 않고, 불운 보정(천장)은 곱하지 않습니다. 핫타임 드랍 배율은 운영자 드랍 이벤트와 곱하고, 전리품·장비 등급 말고도 젬·유물·태초의 검 같은 드랍 확률에 모두 붙습니다(앱솔루트 장비·레이드 보스 재료 제외 · 무료 루비는 배율 없음). 운영자 이벤트는 서버가 다시 켜지면 끝나고, 정각 이벤트·핫타임은 다시 켜진 서버가 그 시간대 안이면 남은 시간만큼 다시 켭니다. 생활 수확량 이벤트는 나무 베기·채광·낚시·농사 수확물 개수에 배율을 곱합니다. 소수는 다음 수확으로 넘깁니다. 핫타임 드랍 배율은 적용되지 않습니다. 생활 경험치·젬·발견물은 그대로입니다.</li>
     </ul>`;
 }
 /** 칭호: 이름 장식(능력치 없음). 얻는 법은 build.ts가 정의에서 만든다 */
