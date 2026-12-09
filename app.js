@@ -972,7 +972,7 @@ function bindSkills(focusId) {
 const ITEM_GROUPS = { all: ['전체', null], weapon: ['무기', ['weapon']], armor: ['방어구', ['armor', 'helmet', 'gloves', 'boots']], acc: ['장신구', ['accessory', 'ring']], use: ['소모품', ['potion', 'mp_potion', 'scroll', 'boost', 'box', 'ticket', 'food']], mat: ['재료', ['material']], rune: ['룬', ['rune']] };
 const itemState = { group: 'all', rarity: 'all', cls: 'all', q: '', sort: 'default', src: 'all' };
 /** 얻는 곳 한 줄 요약(도감 목록 칸). 레이드와 일일·히든 던전을 가른다 */
-const SRC_LABEL = { shop: '상점', mob: '몬스터', rare: '등급 드랍', chest: '보물상자', basement: '지하실 — ???', worldBoss: '필드 보스', quest: '퀘스트', questDrop: '퀘스트 수집', premium: '고급 상자', gemShop: '젬 상점', legacy: '옛 장비', grant: '운영자 지급', cash: '현금 상점', guildRank: '길드 랭킹', craft: '대장장이 제작', alchemy: '연금술사 제조', life: '생활', levelMail: '레벨 달성' };
+const SRC_LABEL = { shop: '상점', mob: '몬스터', rare: '등급 드랍', chest: '보물상자', worldBoss: '필드 보스', quest: '퀘스트', questDrop: '퀘스트 수집', premium: '고급 상자', gemShop: '젬 상점', legacy: '옛 장비', grant: '운영자 지급', cash: '현금 상점', guildRank: '길드 랭킹', craft: '대장장이 제작', alchemy: '연금술사 제조', life: '생활', levelMail: '레벨 달성' };
 function srcLabel(s) {
   if (s.type === 'raid') return M.dungeons.has(s.raid) ? '일일 던전' : s.raid === D.dungeons.hidden.id ? '히든 던전' : '레이드';
   return SRC_LABEL[s.type] ?? s.type;
@@ -1003,7 +1003,7 @@ function renderItemList() {
   else if (key !== 'default') list = [...list].sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0));
   document.getElementById('item-count').textContent = `${list.length}개`;
   const rows = list.map((it) => {
-    const st = it.secret ? '???' : [it.atk && `공격 ${it.atk}`, it.hp && `HP ${it.hp}`, it.allStat && `올스탯 ${it.allStat}`, it.heal && `HP 회복 ${it.heal}`, it.mp && `MP 회복 ${it.mp}`, it.healPct && `HP 회복 ${it.healPct}%`, it.mpPct && `MP 회복 ${it.mpPct}%`].filter(Boolean).join(' · ');
+    const st = [it.atk && `공격 ${it.atk}`, it.hp && `HP ${it.hp}`, it.allStat && `올스탯 ${it.allStat}`, it.heal && `HP 회복 ${it.heal}`, it.mp && `MP 회복 ${it.mp}`, it.healPct && `HP 회복 ${it.healPct}%`, it.mpPct && `MP 회복 ${it.mpPct}%`].filter(Boolean).join(' · ');
     const where = [...new Set(it.sources.map(srcLabel))];
     return tr([itemLink(it.id), KIND[it.kind], `<span class="rar-${it.rarity}">${rarName(it.rarity)}</span>`, R(it.reqLevel ? `Lv${it.reqLevel}` : '—'), it.classId ? esc(classOf(it.classId).name) : '<span class="muted">공용</span>', `<span class="small">${st || '—'}</span>`, `<span class="small${obtainable(it) ? '' : ' muted'}">${where.length ? where.slice(0, 3).map(esc).join(' · ') + (where.length > 3 ? ` <span class="muted">외 ${where.length - 3}곳</span>` : '') : '—'}</span>`, R(it.price ? fmt(it.price) : '—')]);
   });
@@ -1033,7 +1033,6 @@ function sourceBlock(it) {
   }
   const chest = by('chest');
   if (chest.length) out.push(`<div class="card"><h3>보물상자</h3>${table(['섬', { t: '확률', c: 'r' }], chest.map((s) => tr([islandLink(s.island), R(`${pct(s.chance)}${s.qty ? ` · ${s.qty[0]}~${s.qty[1]}개` : ''}`)])))}</div>`);
-  if (by('basement').length) out.push('<div class="card"><h3>지하실 — ???</h3></div>');
   const raid = by('raid');
   if (raid.length) out.push(`<div class="card"><h3>레이드</h3><ul class="plain">${raid.map((s) => `<li>${islandLink(s.raid)} — ${esc(s.note)}</li>`).join('')}</ul></div>`);
   const wb = by('worldBoss');
@@ -1080,9 +1079,9 @@ function pageItem(id) {
   if (it.reqLevel) chips.push(`<span class="chip">착용 Lv${it.reqLevel}</span>`);
   chips.push(`<span class="chip">${it.classId ? `${esc(classOf(it.classId).name)} 전용` : '공용'}</span>`);
   if (it.bound) chips.push(it.noSell ? '<span class="chip accent">귀속 · 거래·판매 불가(버리기·계정 창고 가능)</span>' : it.disposable ? '<span class="chip accent">귀속 · 거래 불가(판매·버리기 가능)</span>' : '<span class="chip accent">귀속</span>');
-  const stats = it.secret ? [['능력치', '???']] : [['공격력', it.atk], ['HP', it.hp], ['올스탯', it.allStat], ['HP 회복', it.heal || (it.healPct && `최대의 ${it.healPct}%`)], ['MP 회복', it.mp || (it.mpPct && `최대의 ${it.mpPct}%`)], ['구매가', it.price && fmt(it.price)], ['판매가', it.sell && fmt(it.sell)]].filter(([, v]) => v);
+  const stats = [['공격력', it.atk], ['HP', it.hp], ['올스탯', it.allStat], ['HP 회복', it.heal || (it.healPct && `최대의 ${it.healPct}%`)], ['MP 회복', it.mp || (it.mpPct && `최대의 ${it.mpPct}%`)], ['구매가', it.price && fmt(it.price)], ['판매가', it.sell && fmt(it.sell)]].filter(([, v]) => v);
   let enh = '';
-  if (equip && !it.secret) {
+  if (equip) {
     const keys = [['atk', '공격력'], ['hp', 'HP']].filter(([k]) => it[k]);
     const rows = Array.from({ length: c.enhanceMax + 2 }, (_, lv) => {
       const g = gearStats(it, lv);
@@ -1725,11 +1724,7 @@ function pageWorld() {
           </ul>
         </div>` : ''}
       </div>
-    </section>
-    ${D.basement ? `<section class="card" id="basement">
-      <h2 style="margin-top:0">${esc(D.basement.name)}</h2>
-      <p>${esc(D.basement.desc)}</p>
-    </section>` : ''}`;
+    </section>`;
   const hd = dg.hidden;
   const hiddenCard = `
     <section class="card" id="hidden">
@@ -2321,7 +2316,6 @@ function buildSearch() {
   const add = (group, name, href, kind, iconHtml, text = '', keys = '', cls = '') => entries.push({ group, name, href, kind, icon: iconHtml, text, cls, keys: fold(keys).t, nameF: fold(name), nameC: fold(name, true), textF: fold(text) });
   for (const [page, fn] of [['damage', pageDamage], ['drops', pageDrops], ['growth', pageGrowth], ['classes', pageClasses], ['world', pageWorld]]) {
     const body = new DOMParser().parseFromString(`<body>${fn()}</body>`, 'text/html').body;
-    body.querySelector('#basement')?.remove(); // 아래 콘텐츠 검색 항목으로만 색인한다
     for (const s of sectionize(body)) add('문서', s.title || TITLES[page], s.id ? `#/${page}#${s.id}` : `#/${page}`, TITLES[page], ph('scroll-text'), s.text, TITLES[page]);
   }
   add('문서', TITLES.feedback, '#/feedback', '익명 의견 남기기', ph('message-square'), '버그 제보 건의 밸런스 의견 위키 오류', '피드백 게시판 건의 버그 제보 문의');
@@ -2372,7 +2366,6 @@ function buildSearch() {
   const gimmickWords = (g) => (g ? ['기믹 패턴', ...new Set([...g.phases.flat(), ...g.map].map((x) => x.name))].join(' ') : '');
   for (const r of D.raids) add('레이드', r.name, `#/world#raid-${r.id}`, `레이드 · 입장 Lv${r.minLevel}`, ph('crown'), r.phases.map((p) => p.label).join(' · '), `레이드 ${gimmickWords(r.gimmicks)}`);
   for (const d of D.dungeons.list) add('레이드', d.name, '#/world#dungeons', `일일 던전 · ${d.minLevel > 1 ? `Lv${d.minLevel}+ · ` : ''}하루 ${d.dailyLimit}번 · 혼자~${d.size}인`, ph('crown'), d.kind === 'treasure' ? '보물 던전 베리 황금 저주 힐러' : '레벨업 던전 경험치 수련', '일일던전');
-  if (D.basement) add('콘텐츠', D.basement.name, '#/world#basement', D.basement.desc, ph('scroll-text'));
   add('레이드', D.dungeons.hidden.name, '#/world#hidden', `히든 던전 · Lv${D.dungeons.hidden.minLevel}+ · ${D.dungeons.hidden.periodHours}시간마다 필드 어딘가 입구 · ${D.dungeons.hidden.lifetimeMin}분 동안 누구나`, ph('crown'), `히든 던전 입구 포탈 공허의 군도 노크투르 봉인된 태초의 검 광석 ${D.dungeons.hidden.refRaid}`, '히든던전');
   for (const w of D.worldBosses) add('레이드', w.name, `#/world#wb-${w.id}`, `필드 보스 원정 · ${M.mobs.get(w.bossId)?.name ?? ''}`, ph('crown'), w.phases.map((p) => p.label).join(' · '), `필드보스 월드보스 원정 ${gimmickWords(w.gimmicks)}`);
   add('콘텐츠', D.duel.name, '#/world#duel', `PvP · ${D.duel.modes.map((m) => m.name).join(' · ')} · ${D.duel.rules.map((r) => `${r.name} Lv${r.minLevel}+`).join(' · ')}`, ph('swords'), `점수 매칭 ±${D.duel.matchRange} 결투 신청 친선 스펙 적용 동등 조건`, '결투장 PvP 대전 결투 점수 레이팅 동등결투');
