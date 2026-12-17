@@ -1983,7 +1983,7 @@ function pageHomes() {
       <div class="card"><h3>벽</h3>${surfaceTable(h.wallpapers)}</div>
     </div>` : ''}
     <h2 id="furniture">${room ? '효과 가구' : '가구'}</h2>
-    <p>${room ? '집 안 꾸미기 창의 「효과」 탭에서 사서 집 안에 놓습니다.' : '집 짓기 창의 「가구」 탭에서 사서 집 안에 놓습니다.'} 놓여 있는 동안 계정 전체에 효과가 붙고, 치우면 ${h.pieces.some((p) => p.priceRuby != null) ? '루비 가구는 가방으로 돌아오고 베리 가구는 사라집니다.' : '사라집니다.'}</p>
+    <p>${room ? '집 안 꾸미기 창의 「효과」 탭에서 사서 집 안에 놓습니다.' : '집 짓기 창의 「가구」 탭에서 사서 집 안에 놓습니다.'} 놓여 있는 동안 계정 전체에 효과가 붙고, 치우면 ${h.pieces.some((p) => p.priceRuby != null) ? '루비 가구는 가방으로 돌아오고 베리 가구는 사라집니다. 루비 가구는 효과 가구 칸을 차지하지 않으며, 시즌 초기화 때 우편으로 돌려받습니다.' : '사라집니다.'}</p>
     <p>가구 효과 상한: ${homeFxText(h.fxCap)}. 집 단계의 사냥 경험치는 따로 더해집니다.</p>
     ${table(['가구', '효과', { t: '값', c: 'r' }, { t: '한도', c: 'r' }, { t: '집 단계', c: 'r' }], h.pieces.filter((p) => p.fx).map((p) => tr([pieceName(p), homeFxText(p.fx), R(p.priceRuby != null ? `<a href="#/drops#cash-shop">상점</a> · ${fmt(p.priceRuby)}루비` : homeBerry(p.cost.berry)), R(`${fmt(p.limit)}개`), R(`${fmt(p.minStage ?? 1)}단계부터`)])))}
     <h2 id="pieces">마당 조각</h2>
