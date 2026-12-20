@@ -650,7 +650,7 @@ function cosGachaSection() {
   const raidName = (id) => esc(M.raids.get(id)?.name ?? id);
   return `
     <h2 id="cos-gacha">치장 뽑기</h2>
-    <p>상점의 「치장 뽑기」에서 회차마다 바뀌는 <b>뽑기 전용 꾸미기</b>를 뽑습니다. 1회에 ${itemLink(G.ticketId)} 1장을 쓰고, 모자란 회차는 루비로 냅니다: <b>1회 ${G.ruby.one}루비 · ${G.multi}회 ${G.ruby.multi}루비</b>(10회는 회당 ${G.ruby.multi / G.multi}루비).</p>
+    <p>상점의 「치장 뽑기」에서 회차마다 바뀌는 <b>뽑기 전용 꾸미기</b>를 뽑습니다. ${itemLink(G.ticketId)}은 계정 공용 지갑에 바로 쌓입니다. 1회에 1장을 쓰고, 모자란 회차는 루비로 냅니다: <b>1회 ${G.ruby.one}루비 · ${G.multi}회 ${G.ruby.multi}루비</b>(10회는 회당 ${G.ruby.multi / G.multi}루비).</p>
     <ul class="plain small">
       <li>표의 <b>기본 확률</b>은 그 회차 꾸미기가 하나도 없고 전설 확정 뽑기가 아닐 때의 값입니다. 이미 가진 꾸미기는 나오지 않고, 그 확률은 같은 등급에서 아직 없는 꾸미기끼리 똑같이 나눕니다. 그 등급의 꾸미기를 모두 가졌으면 남은 모든 상품이 각 상품의 확률에 비례해 나눠 받습니다. 내 확률은 게임 안 뽑기 창에서 확인할 수 있습니다. 그 회차 꾸미기를 모두 가지면 더 뽑을 수 없습니다.</li>
       <li><b>천장</b>: 전설 없이 ${G.pity - 1}번을 뽑으면 ${G.pity}번째는 <b>아직 없는 전설 꾸미기</b>가 확정입니다. 전설 꾸미기를 모두 가졌으면 천장은 없습니다. 전설이 나오면 처음부터 다시 셉니다. 뽑기권·루비 회차를 모두 세고, 회차가 바뀌어도 이어서 셉니다.</li>
@@ -1778,7 +1778,8 @@ function pageWorld() {
         <li>가방 아이템 ${lt.attachMax}칸과 베리(최대 ${fmt(lt.goldMax)})를 붙일 수 있습니다. 1:1 거래와 같은 규칙으로 귀속·잠금·장착 아이템은 안 되고, 강화 단계는 그대로 따라갑니다. 루비는 계정에 귀속되어 보낼 수 없습니다.</li>
         <li>우표값은 보내는 사람이 냅니다: ${fmt(lt.postageBase)} 베리 + 첨부 칸마다 ${fmt(lt.postagePerItem)} 베리 + 보내는 베리의 ${lt.feePct}%. 받는 사람은 보낸 베리를 그대로 받습니다.</li>
         <li>받지 않은 첨부 우편은 지워지지 않습니다. 첨부를 받은 우편과 첨부 없는 우편은 ${lt.keepDays}일 뒤 지워집니다.</li>
-        <li>상점 상품·운영자 지급, 가방이 가득 차 못 받은 레이드·던전 보상도 우편으로 옵니다. 아이템은 「받기」를 누른 캐릭터 가방에 들어갑니다.</li>
+        <li>상점 상품·운영자 지급, 가방이 가득 차 못 받은 레이드·던전 보상도 우편으로 옵니다.</li>
+        <li>유물 소환권은 「받기」를 누른 캐릭터의 지갑에, 치장 뽑기권·소라고둥·펫 간식·펫 선택권은 계정 공용 지갑에 쌓입니다. 이 아이템들은 가방이 가득 차도 받을 수 있습니다.</li>
       </ul>
       ${table([{ t: '첨부 칸', c: 'r' }, { t: '보내는 베리', c: 'r' }, { t: '우표값', c: 'r' }], lt.examples.map((e) => tr([R(e.stacks), R(fmt(e.gold)), R(`${fmt(e.postage)} 베리`)])))}
     </section>
@@ -2132,7 +2133,8 @@ function pageGrowth() {
     <p class="muted small">등급 한 칸은 티어 ¼칸입니다(한 칸 최소 ×${D.constants.grades.minMul}): T1·T2는 ${esc(rarName('legendary'))}이 다음 티어 ${esc(rarName('common'))}과 같습니다. 자세한 배율은 <a href="#/drops#grades">드랍률</a>의 장비 등급을 보세요.</p>
 
     <h2 id="relics">유물</h2>
-    <p><b>Lv ${D.relics.level}</b>부터 ESC 메뉴의 <b>유물</b> 창에서 ${esc(D.gems.name)}으로 유물을 뽑습니다(1회 ${D.relics.drawCost}개, 한 번에 ${D.relics.draws.map((n) => `${n}회`).join('·')}). 최대 <b>${D.relics.slots}개</b>를 장착하면 아래 능력치가 오릅니다. 유물은 가방 밖 보관함(최대 ${D.relics.cap}개)에 있고 거래·판매할 수 없습니다.</p>
+    <p><b>Lv ${D.relics.level}</b>부터 ESC 메뉴의 <b>유물</b> 창에서 유물을 뽑습니다(한 번에 ${D.relics.draws.map((n) => `${n}회`).join('·')}). 최대 <b>${D.relics.slots}개</b>를 장착하면 아래 능력치가 오릅니다. 유물은 가방 밖 보관함(최대 ${D.relics.cap}개)에 있고 거래·판매할 수 없습니다.</p>
+    <p>${itemLink(D.relics.ticketId)}은 캐릭터별 지갑에 바로 쌓입니다. 소환할 때마다 1장씩 쓰고, 없으면 ${esc(D.gems.name)} ${D.relics.drawCost}개를 씁니다.</p>
     <p><b>대량 소환</b>(${D.relics.bulk.map((n) => `${n}회`).join('·')}): 소환하다 보관함이 차면 거기까지만 소환하고, 남은 회차는 ${esc(D.gems.name)}·소환권을 쓰지 않습니다. ${D.relics.draws.filter((n) => !D.relics.bulk.includes(n)).map((n) => `${n}회`).join('·')} 소환은 보관함에 그만큼 자리가 없으면 소환되지 않습니다.</p>
     <p><b>1번 칸은 계정 공용</b>: 1번 칸에 낀 유물은 같은 계정의 모든 캐릭터가 효과를 받습니다(Lv ${D.relics.level} 미만 캐릭터도). 1번 칸에 끼면 그 유물은 캐릭터 보관함을 떠나 계정에 있고, 이미 있던 1번 칸 유물은 끼는 캐릭터의 보관함으로 돌아옵니다. 빼면 뺀 캐릭터의 보관함으로 들어갑니다(끼고 빼기는 Lv ${D.relics.level}부터).</p>
     <p><b>장착 프리셋</b>: 장착 칸 오른쪽 위의 프리셋 단추 ${D.relics.presets}개로 1·2·3번 칸 조합을 저장해 두고 한 번에 갈아 낍니다(캐릭터마다). 1번 공용 칸도 프리셋마다 바뀌고, 원래 있던 공용 칸 유물은 그 캐릭터 보관함으로 돌아옵니다. 공용 칸을 정하지 않은 프리셋이거나 다른 캐릭터가 넣은 공용 칸 유물이면 그대로 두고, 그새 합성 등으로 없어진 유물 칸은 비어서 낍니다. 어느 프리셋에든 들어 있는 유물은 합성 재료로 쓰이지 않습니다.</p>
@@ -2169,7 +2171,7 @@ function pageGrowth() {
     <p class="muted small">예: Lv 300 · 250 · 150 캐릭터가 있으면 250 + 150 = 400 → 최종 공격력 +${4 * D.codex.fade.stepPct}%.</p>
 
     <h2 id="pets">펫</h2>
-    <p><b>Lv ${D.pets.level}</b>부터 ESC 메뉴의 <b>펫</b> 창을 씁니다. 펫·소환 레벨·주머니(소라고둥·펫 간식·선택권)는 <b>계정 공용</b>이라 같은 계정의 모든 캐릭터가 장착 펫 효과를 받습니다. ${itemLink('pet_shell')} · ${itemLink('pet_snack')} · 펫 선택권은 가방에 귀속 아이템으로 들어오고, 펫 창을 열면 계정 주머니로 옮겨집니다.</p>
+    <p><b>Lv ${D.pets.level}</b>부터 ESC 메뉴의 <b>펫</b> 창을 씁니다. 펫과 소환 레벨은 <b>계정 공용</b>이고, 같은 계정의 모든 캐릭터가 장착 펫 효과를 받습니다. ${itemLink('pet_shell')} · ${itemLink('pet_snack')} · 펫 선택권은 계정 공용 지갑에 바로 쌓입니다.</p>
     <p>장착 펫(최대 <b>${D.pets.slots}칸</b>, 가진 펫 레벨 합 ${D.pets.slotUnlock.slice(1).join(' · ')}에 칸이 열림)마다 <b>최종 공격력 × (1 + 펫 공격력%)</b> — 다른 효과를 모두 더한 뒤에 <b>곱합니다</b>. ${esc(D.pets.grades.find((g) => g.id === 'unique').name)} 펫은 Lv1부터 +${D.pets.grades.find((g) => g.id === 'unique').atk[0]}%이고 특수 능력이 둘 붙습니다. 특수 능력은 전투 효과뿐이고 유물과 같은 상한을 받습니다.</p>
     ${petColTop ? `<p><b>도감 보너스</b>: 가진 펫 레벨의 합(도감 레벨 — 장착하지 않은 펫도 셉니다)이 ${petCol[0].level} 오를 때마다 <b>최종 공격력 +${petCol[0].atkPct}%</b>, 최대 <b>+${petColTop.atkPct}%</b>(도감 레벨 ${petColTop.level} = 펫 ${D.pets.list.length}마리 모두 Lv${Math.round(petColTop.level / D.pets.list.length)})입니다. 장착과 상관없이 받고, 장착 펫 배율과 따로 곱합니다.</p>` : ''}
     <ul>
@@ -2355,7 +2357,7 @@ function buildSearch() {
   add('콘텐츠', '날씨', '#/world#village-weather', `${vg.weather.island} · ${vg.weather.slotMin}분마다 ${vg.weather.kinds.map((k) => k.name).join('·')} · 밤의 ${vg.weather.lanternPct}%는 풍등`, ph('sparkles'), '눈 꽃비 풍등 밤 별 은하수 달 별똥별', '날씨 weather 눈 snow 꽃비 꽃잎 벚꽃 풍등 등불 lantern 밤하늘 별 은하수 달 별똥별 유성 낭만');
   add('콘텐츠', '체스', '#/world#village', `${vg.name} · 탁자 ${vg.chess.tables}개 · ${vg.chess.clockMin}분 + 한 수 ${vg.chess.incSec}초`, ph('gamepad-2'), '모험가와 대국 컴퓨터와 대국 관전 훈수', '체스 chess 보드게임 미니게임 탁자 훈수');
   add('콘텐츠', '오목', '#/world#village', `${vg.name} · ${vg.omok.size}×${vg.omok.size} · 한 수 ${vg.omok.turnSec}초`, ph('gamepad-2'), '정확히 다섯 흑 삼삼 금지', '오목 omok 바둑 보드게임 미니게임');
-  add('콘텐츠', '치장 뽑기', '#/drops#cos-gacha', `1회 ${D.cosGacha.ruby.one}루비 · ${D.cosGacha.multi}회 ${D.cosGacha.ruby.multi}루비 · 천장 ${D.cosGacha.pity}회`, ph('gem'), D.cosGacha.seasons.map((s) => `${s.name} ${s.prizes.filter((p) => p.cosmeticId).map((p) => p.name).join(' ')}`).join(' · '), '치장 뽑기 가챠 gacha 뽑기권 꾸미기 천장 코스튬 확률');
+  add('콘텐츠', '치장 뽑기', '#/drops#cos-gacha', `1회 ${D.cosGacha.ruby.one}루비 · ${D.cosGacha.multi}회 ${D.cosGacha.ruby.multi}루비 · 천장 ${D.cosGacha.pity}회`, ph('gem'), D.cosGacha.seasons.map((s) => `${s.name} ${s.prizes.filter((p) => p.cosmeticId).map((p) => p.name).join(' ')}`).join(' · '), '치장 뽑기 가챠 gacha 뽑기권 지갑 꾸미기 천장 코스튬 확률');
   add('콘텐츠', '할로윈 사탕 모으기', '#/drops#halloween', `할로윈 사탕 교환소 · 보상 ${D.halloween.shop.length}가지`, ph('sparkles'), D.halloween.name, '할로윈 halloween 사탕 캔디 이벤트 교환소 박쥐 날개 사탕 도둑 잭오랜턴 보물');
   for (const s of D.halloween.shop) if (s.treasure) add('콘텐츠', s.treasure.name, '#/drops#halloween', `보물 · 할로윈 사탕 교환소 · 사탕 ${fmt(s.candy)}개 · ${s.limit}단계 ${s.treasure.max}`, ph('gem'), s.treasure.desc, '보물 할로윈 사탕 교환소 호박 등불');
   add('콘텐츠', '캐릭터 칸 늘리기', '#/drops#gems', `기본 ${D.charSlots.base}칸 · ${D.gems.name} ${D.charSlots.gems}개로 1칸 · 최대 ${D.charSlots.buyMax}번`, ph('gem'), '캐릭터 선택 화면 칸 늘리기', '캐릭터 슬롯 칸 추가 부캐 캐릭터 생성 자리');
@@ -2455,7 +2457,7 @@ function buildSearch() {
   add('콘텐츠', '에고소드', '#/growth#ego', `Lv${D.ego.unlock}에 우편 · 무기 Lv 1~${D.ego.max} · 최대 = (캐릭터 Lv − 100) ÷ 4 · Lv${D.ego.max} = 각성 ${D.ego.primal}`, ph('swords'), `레벨마다 강화서·베리·보스 재료·필드 재료·각인 · 1→${D.ego.max} 강화서 ${fmt(D.ego.total.scrolls)}개 · 베리 ${fmt(D.ego.total.gold)}`, '에고소드 에고 소드 무기 레벨 성장 각인 고비 각성 에고 전 직업 공용 귀속 ego sword 강화서 베리 보스 재료 필드 재료');
   add('콘텐츠', '도감', '#/growth#codex', `레이드 장비 등록 · Lv${D.codex.level} · 계정 공용 · 현역 ${D.codex.total}칸`, ph('scroll-text'), D.codex.full.join(' · '), '도감 컬렉션 수집 레이드 장비 등록 계정 지난 기록');
   add('콘텐츠', '페이드', '#/growth#fade', `계정 레벨 합 ${D.codex.fade.step}마다 최종 공격력 +${D.codex.fade.stepPct}% · 최대 ${D.codex.fade.max}%`, ph('sparkles'), '가장 높은 캐릭터를 뺀 나머지 레벨 합', '페이드 계정 레벨 합 부캐 최종 공격력');
-  add('콘텐츠', '펫', '#/growth#pets', `Lv${D.pets.level} · 계정 공용 · 장착 ${D.pets.slots}칸 · 최종 공격력 곱연산${D.pets.collection ? ` · 도감 최대 +${D.pets.collection[D.pets.collection.length - 1].atkPct}%` : ''}`, ph('sparkles'), D.pets.list.map((p) => p.name).join(' · '), '펫 소환 소라고둥 펫 간식 선택권 유니크 펫 도감 도감 보너스 pet');
+  add('콘텐츠', '펫', '#/growth#pets', `Lv${D.pets.level} · 계정 공용 · 장착 ${D.pets.slots}칸 · 최종 공격력 곱연산${D.pets.collection ? ` · 도감 최대 +${D.pets.collection[D.pets.collection.length - 1].atkPct}%` : ''}`, ph('sparkles'), D.pets.list.map((p) => p.name).join(' · '), '펫 소환 소라고둥 펫 간식 선택권 지갑 유니크 펫 도감 도감 보너스 pet');
   add('콘텐츠', '레벨 해금', '#/growth#unlocks', `레벨마다 열리는 시스템 ${D.unlocks.length}개 · 잠금 ${D.unlocks.filter((u) => u.gated).map((u) => `${u.name} Lv${u.level}`).join(' · ')}`, ph('trending-up'), D.unlocks.map((u) => `Lv${u.level} ${u.name}`).join(' · '), '레벨 해금 잠금 새 시스템 튜토리얼 안내 unlock');
   add('콘텐츠', '시즌 보물', '#/growth#season', `주간 시즌 · ${D.season.schedule.length}주마다 보물 순서 반복 · ${D.season.token} · 교환소`, ph('gem'), D.season.schedule.flatMap((w) => w.treasures.map((t) => t.name)).join(' · '), '보물 사냥 시즌 주간 보물 지도 조각 교환소 길잡이 초행 season');
   for (const w of D.season.schedule) for (const t of w.treasures) add('콘텐츠', t.name, '#/growth#season', `보물 · ${D.season.schedule.length}주 일정의 ${w.season}주차 · ${t.max}`, ph('gem'), t.desc, '보물 시즌');
