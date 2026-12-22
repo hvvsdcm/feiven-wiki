@@ -580,6 +580,8 @@ function pageDrops() {
 
     ${playtimeSection()}
 
+    ${christmasSection()}
+
     ${halloweenSection()}
 
     <h2>레이드 보상</h2>
@@ -691,6 +693,36 @@ function playtimeSection() {
     </ul>
     ${table([{ t: '접속 시간', c: 'r' }, '보상'], tiers.map((t) => tr([R(hm(t.min)), `<span class="small">${t.rewards.map(rewardText).join('<br>')}</span>`])))}`;
 }
+function christmasSection() {
+  const e = D.christmas;
+  const d = e.drop;
+  const date = (ms) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 10);
+  const now = Date.now();
+  const phase = now < e.start ? '시작 전' : now < e.end ? '진행 중' : now < e.claimUntil ? '수령·교환·구매만 가능' : '끝남';
+  const reward = (r) => r.title
+    ? `칭호 <a href="#/growth#titles">${esc(D.titles.find(t => t.id === r.title)?.name ?? r.title)}</a>`
+    : rewardText(r.cosmetic ? { cosmeticId: r.cosmetic } : r);
+  return `
+    <h2 id="christmas">${esc(e.name)}</h2>
+    <p><span class="chip">방울 모으기 ${date(e.start)} ~ ${date(e.end - 1)}</span> <span class="chip">보상 수령·교환·선물상자 구매 ${date(e.claimUntil - 1)}까지</span> <span class="chip accent">${phase}</span></p>
+    <p>${itemLink(e.bellId)}은 계정이 공유하며 가방 칸을 차지하지 않습니다. 거래하거나 팔 수 없습니다.</p>
+    <h3>일일 퀘스트</h3>
+    <p>퀘스트 진행도는 계정이 공유하며 일일 퀘스트는 한국 시간 자정에 초기화됩니다. 마지막 날의 일일 보상과 이미 달성한 누적 보상은 교환소가 닫힐 때까지 받을 수 있습니다.</p>
+    ${table(['퀘스트', '목표', '방울'], e.daily.map(q => tr([esc(q.name), fmt(q.target), fmt(q.bells)])))}
+    <p>던전은 일일·보물·히든 던전만 해당합니다. 일일 퀘스트를 모두 완료하면 보상 수령 전에도 그날의 보너스가 누적됩니다.</p>
+    <h3>누적 퀘스트</h3>
+    ${table(['퀘스트', '단계별 목표', '단계별 방울'], e.cum.map(q => tr([esc(q.name), q.steps.map(s => fmt(s.target)).join(' / '), q.steps.map(s => fmt(s.bells)).join(' / ')])))}
+    <h3>추가 방울</h3>
+    <ul class="plain small">
+      <li>계정당 하루 최대 ${fmt(d.dailyCap)}개로 한국 시간 자정에 초기화됩니다. 퀘스트와 선물상자에서 얻는 방울은 별도입니다.</li>
+      <li>필드 몬스터 처치 ${pct(d.huntChance)} · 채굴·낚시 ${pct(d.gatherChance)} 확률로 1개</li>
+      <li>레이드 클리어 ${d.raid}개 · 일일·보물·히든 던전 완주 ${d.dungeon}개 · 필드 보스 처치 ${d.worldBoss}개 · <a href="#/world#tavern">선술집 의뢰</a> 난이도별 ${d.tavern.join('·')}개</li>
+    </ul>
+    <h3>교환소</h3>
+    <p>이미 가진 꾸미기와 칭호는 교환할 수 없습니다.</p>
+    ${table(['보상', '방울', '계정당', '조건'], e.shop.map(s => tr([reward(s.reward), fmt(s.bells), `${fmt(s.limit)}번`, esc(s.condition ?? '')])))}`;
+}
+
 /** 할로윈 사탕 모으기: 기간(시각 ms — 끝 시각은 포함하지 않는다) · 사탕 얻는 곳 · 교환소(계정당 한도 · 시즌 보물은 한 번에 1단계) */
 function halloweenSection() {
   const h = D.halloween;
@@ -975,12 +1007,14 @@ function bindSkills(focusId) {
 const ITEM_GROUPS = { all: ['전체', null], weapon: ['무기', ['weapon']], armor: ['방어구', ['armor', 'helmet', 'gloves', 'boots']], acc: ['장신구', ['accessory', 'ring']], use: ['소모품', ['potion', 'mp_potion', 'scroll', 'boost', 'box', 'ticket', 'food']], mat: ['재료', ['material']], rune: ['룬', ['rune']] };
 const itemState = { group: 'all', rarity: 'all', cls: 'all', q: '', sort: 'default', src: 'all' };
 /** 얻는 곳 한 줄 요약(도감 목록 칸). 레이드와 일일·히든 던전을 가른다 */
-const SRC_LABEL = { shop: '상점', mob: '몬스터', rare: '등급 드랍', chest: '보물상자', worldBoss: '필드 보스', quest: '퀘스트', questDrop: '퀘스트 수집', premium: '고급 상자', gemShop: '젬 상점', legacy: '옛 장비', grant: '운영자 지급', cash: '현금 상점', guildRank: '길드 랭킹', craft: '대장장이 제작', alchemy: '연금술사 제조', life: '생활', levelMail: '레벨 달성' };
+const SRC_LABEL = { shop: '상점', mob: '몬스터', rare: '등급 드랍', chest: '보물상자', worldBoss: '필드 보스', quest: '퀘스트', questDrop: '퀘스트 수집', premium: '고급 상자', gemShop: '젬 상점', legacy: '옛 장비', grant: '운영자 지급', christmas: '크리스마스', cash: '현금 상점', guildRank: '길드 랭킹', craft: '대장장이 제작', alchemy: '연금술사 제조', life: '생활', levelMail: '레벨 달성' };
 function srcLabel(s) {
   if (s.type === 'raid') return M.dungeons.has(s.raid) ? '일일 던전' : s.raid === D.dungeons.hidden.id ? '히든 던전' : '레이드';
   return SRC_LABEL[s.type] ?? s.type;
 }
-const obtainable = (it) => it.sources.some((s) => s.type !== 'legacy' && s.type !== 'grant');
+const obtainable = (it) => it.sources.some((s) => s.type === 'christmas'
+  ? Date.now() >= D.christmas.start && Date.now() < D.christmas.claimUntil
+  : s.type !== 'legacy' && s.type !== 'grant');
 const itemPriceText = (it) => it.priceRuby != null ? `${fmt(it.priceRuby)}루비` : it.price ? fmt(it.price) : '';
 function pageItems() {
   const gone = D.items.filter((it) => !obtainable(it)).length;
@@ -1051,6 +1085,8 @@ function sourceBlock(it) {
   const premium = by('premium');
   if (premium.length) out.push(`<div class="card"><h3>고급 상자</h3><ul class="plain">${premium.map((s) => `<li>${pct(s.chance)} — ${esc(s.note)}</li>`).join('')}</ul></div>`);
   if (by('legacy').length) out.push(`<div class="card"><h3>더 이상 얻을 수 없음</h3><p>등급 개편 전 장비입니다. 이미 가진 사람을 위해 남아 있을 뿐, 드랍·상점·상자 어디에서도 나오지 않습니다. 지금은 티어 장비·레이드 세트의 같은 부위가 일반~유니크 등급으로 굴려져 나옵니다(<a href="#/drops">드랍률</a>).</p></div>`);
+  const christmas = by('christmas');
+  if (christmas.length) out.push(`<div class="card"><h3><a href="#/drops#christmas">${esc(D.christmas.name)}</a></h3><ul class="plain">${christmas.map(s => `<li>${esc(s.note)}</li>`).join('')}</ul></div>`);
   const grant = by('grant');
   if (grant.length) out.push(`<div class="card"><h3>운영자 지급</h3><ul class="plain">${grant.map((s) => `<li>${esc(s.note)}</li>`).join('')}</ul><p class="muted small" style="margin:8px 0 0">드랍·상점·상자에서는 나오지 않습니다.</p></div>`);
   const cash = by('cash');
@@ -2358,6 +2394,7 @@ function buildSearch() {
   add('콘텐츠', '체스', '#/world#village', `${vg.name} · 탁자 ${vg.chess.tables}개 · ${vg.chess.clockMin}분 + 한 수 ${vg.chess.incSec}초`, ph('gamepad-2'), '모험가와 대국 컴퓨터와 대국 관전 훈수', '체스 chess 보드게임 미니게임 탁자 훈수');
   add('콘텐츠', '오목', '#/world#village', `${vg.name} · ${vg.omok.size}×${vg.omok.size} · 한 수 ${vg.omok.turnSec}초`, ph('gamepad-2'), '정확히 다섯 흑 삼삼 금지', '오목 omok 바둑 보드게임 미니게임');
   add('콘텐츠', '치장 뽑기', '#/drops#cos-gacha', `1회 ${D.cosGacha.ruby.one}루비 · ${D.cosGacha.multi}회 ${D.cosGacha.ruby.multi}루비 · 천장 ${D.cosGacha.pity}회`, ph('gem'), D.cosGacha.seasons.map((s) => `${s.name} ${s.prizes.filter((p) => p.cosmeticId).map((p) => p.name).join(' ')}`).join(' · '), '치장 뽑기 가챠 gacha 뽑기권 지갑 꾸미기 천장 코스튬 확률');
+  add('콘텐츠', D.christmas.name, '#/drops#christmas', `눈꽃 방울 교환소 · 보상 ${D.christmas.shop.length}가지`, ph('sparkles'), D.christmas.daily.map(q => q.name).join(' · '), '크리스마스 christmas xmas 눈꽃 방울 이벤트 일일 누적 퀘스트 교환소 산타 모자 성야의 산타 선물상자');
   add('콘텐츠', '할로윈 사탕 모으기', '#/drops#halloween', `할로윈 사탕 교환소 · 보상 ${D.halloween.shop.length}가지`, ph('sparkles'), D.halloween.name, '할로윈 halloween 사탕 캔디 이벤트 교환소 박쥐 날개 사탕 도둑 잭오랜턴 보물');
   for (const s of D.halloween.shop) if (s.treasure) add('콘텐츠', s.treasure.name, '#/drops#halloween', `보물 · 할로윈 사탕 교환소 · 사탕 ${fmt(s.candy)}개 · ${s.limit}단계 ${s.treasure.max}`, ph('gem'), s.treasure.desc, '보물 할로윈 사탕 교환소 호박 등불');
   add('콘텐츠', '캐릭터 칸 늘리기', '#/drops#gems', `기본 ${D.charSlots.base}칸 · ${D.gems.name} ${D.charSlots.gems}개로 1칸 · 최대 ${D.charSlots.buyMax}번`, ph('gem'), '캐릭터 선택 화면 칸 늘리기', '캐릭터 슬롯 칸 추가 부캐 캐릭터 생성 자리');
