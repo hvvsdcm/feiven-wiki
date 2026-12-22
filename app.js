@@ -652,6 +652,10 @@ function cosGachaSection() {
   const raidName = (id) => esc(M.raids.get(id)?.name ?? id);
   return `
     <h2 id="cos-gacha">치장 뽑기</h2>
+    <h3 id="santa-gacha">${esc(G.santa.name)} <span class="chip">${esc(G.santa.period)}</span></h3>
+    <p>${esc(G.santa.rules)}</p>
+    ${table(['일반 보상', { t: '확률', c: 'r' }], G.santa.rates.map(x => tr([prize(x.prize), R(`${Number(x.rate.toFixed(6))}%`)])))}
+    <h3>일반 치장 뽑기</h3>
     <p>상점의 「치장 뽑기」에서 회차마다 바뀌는 <b>뽑기 전용 꾸미기</b>를 뽑습니다. ${itemLink(G.ticketId)}은 계정 공용 지갑에 바로 쌓입니다. 1회에 1장을 쓰고, 모자란 회차는 루비로 냅니다: <b>1회 ${G.ruby.one}루비 · ${G.multi}회 ${G.ruby.multi}루비</b>(10회는 회당 ${G.ruby.multi / G.multi}루비).</p>
     <ul class="plain small">
       <li>표의 <b>기본 확률</b>은 그 회차 꾸미기가 하나도 없고 전설 확정 뽑기가 아닐 때의 값입니다. 이미 가진 꾸미기는 나오지 않고, 그 확률은 같은 등급에서 아직 없는 꾸미기끼리 똑같이 나눕니다. 그 등급의 꾸미기를 모두 가졌으면 남은 모든 상품이 각 상품의 확률에 비례해 나눠 받습니다. 내 확률은 게임 안 뽑기 창에서 확인할 수 있습니다. 그 회차 꾸미기를 모두 가지면 더 뽑을 수 없습니다.</li>
@@ -704,6 +708,7 @@ function christmasSection() {
     : rewardText(r.cosmetic ? { cosmeticId: r.cosmetic } : r);
   return `
     <h2 id="christmas">${esc(e.name)}</h2>
+    <p>방울을 모을 수 있는 기간에는 상점의 <a href="#/drops#santa-gacha">산타 특별 뽑기</a>에서 산타 코스튬을 얻을 수 있습니다.</p>
     <p><span class="chip">방울 모으기 ${date(e.start)} ~ ${date(e.end - 1)}</span> <span class="chip">보상 수령·교환·선물상자 구매 ${date(e.claimUntil - 1)}까지</span> <span class="chip accent">${phase}</span></p>
     <p>${itemLink(e.bellId)}은 계정이 공유하며 가방 칸을 차지하지 않습니다. 거래하거나 팔 수 없습니다.</p>
     <h3>일일 퀘스트</h3>
@@ -2393,6 +2398,7 @@ function buildSearch() {
   add('콘텐츠', '날씨', '#/world#village-weather', `${vg.weather.island} · ${vg.weather.slotMin}분마다 ${vg.weather.kinds.map((k) => k.name).join('·')} · 밤의 ${vg.weather.lanternPct}%는 풍등`, ph('sparkles'), '눈 꽃비 풍등 밤 별 은하수 달 별똥별', '날씨 weather 눈 snow 꽃비 꽃잎 벚꽃 풍등 등불 lantern 밤하늘 별 은하수 달 별똥별 유성 낭만');
   add('콘텐츠', '체스', '#/world#village', `${vg.name} · 탁자 ${vg.chess.tables}개 · ${vg.chess.clockMin}분 + 한 수 ${vg.chess.incSec}초`, ph('gamepad-2'), '모험가와 대국 컴퓨터와 대국 관전 훈수', '체스 chess 보드게임 미니게임 탁자 훈수');
   add('콘텐츠', '오목', '#/world#village', `${vg.name} · ${vg.omok.size}×${vg.omok.size} · 한 수 ${vg.omok.turnSec}초`, ph('gamepad-2'), '정확히 다섯 흑 삼삼 금지', '오목 omok 바둑 보드게임 미니게임');
+  add('콘텐츠', D.cosGacha.santa.name, '#/drops#santa-gacha', `산타 코스튬 추가 확률 ${D.cosGacha.santa.bonusPct}%`, ph('sparkles'), D.cosGacha.santa.period, '크리스마스 치장 뽑기권 산타 코스튬');
   add('콘텐츠', '치장 뽑기', '#/drops#cos-gacha', `1회 ${D.cosGacha.ruby.one}루비 · ${D.cosGacha.multi}회 ${D.cosGacha.ruby.multi}루비 · 천장 ${D.cosGacha.pity}회`, ph('gem'), D.cosGacha.seasons.map((s) => `${s.name} ${s.prizes.filter((p) => p.cosmeticId).map((p) => p.name).join(' ')}`).join(' · '), '치장 뽑기 가챠 gacha 뽑기권 지갑 꾸미기 천장 코스튬 확률');
   add('콘텐츠', D.christmas.name, '#/drops#christmas', `눈꽃 방울 교환소 · 보상 ${D.christmas.shop.length}가지`, ph('sparkles'), D.christmas.daily.map(q => q.name).join(' · '), '크리스마스 christmas xmas 눈꽃 방울 이벤트 일일 누적 퀘스트 교환소 산타 모자 성야의 산타 선물상자');
   add('콘텐츠', '할로윈 사탕 모으기', '#/drops#halloween', `할로윈 사탕 교환소 · 보상 ${D.halloween.shop.length}가지`, ph('sparkles'), D.halloween.name, '할로윈 halloween 사탕 캔디 이벤트 교환소 박쥐 날개 사탕 도둑 잭오랜턴 보물');
